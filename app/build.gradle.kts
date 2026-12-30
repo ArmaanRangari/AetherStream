@@ -1,5 +1,5 @@
-import java.security.SecureRandom
 import java.util.Properties
+import java.util.Random
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -24,14 +24,14 @@ android {
         applicationId = "com.aetherstream.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.0.1"
 
         val tgApiId = secretProp("TG_API_ID", "0").toIntOrNull() ?: 0
         val tgApiHash = secretProp("TG_API_HASH", "")
         val tmdbApiKey = secretProp("TMDB_API_KEY", "")
 
-        val rng = SecureRandom()
+        val rng = Random((tgApiId.toLong() shl 32) xor tgApiHash.hashCode().toLong() xor 0x4A7E3C91L)
         val idMask = rng.nextInt()
         val encId = tgApiId xor idMask
         val hashBytes = tgApiHash.toByteArray(Charsets.UTF_8)

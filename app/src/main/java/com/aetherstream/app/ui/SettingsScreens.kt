@@ -1,4 +1,6 @@
 package com.aetherstream.app.ui
+
+import androidx.compose.material.icons.rounded.SystemUpdate
 import coil3.compose.AsyncImage
 import java.io.File
 import androidx.compose.foundation.border
@@ -158,7 +160,7 @@ fun SettingsRootScreen(
     val focusMap = remember {
         listOf(
             "Playback", "Explore", "Appearance", "Content Controls",
-            "Storage", "Backup & Restore", "Account", "About",
+            "Storage", "Backup & Restore", "Account", "Check for Updates", "About",
         ).associateWith { FocusRequester() }
     }
     LaunchedEffect(initialSectionKey) {
@@ -173,6 +175,7 @@ fun SettingsRootScreen(
         onSectionOpened(key)
         onOpen(screen)
     }
+    val updater = rememberUpdateChecker()
     SettingsScaffold("Settings", onBack) {
         SettingsRow("Playback", icon = Icons.Rounded.PlayCircle, focusRequester = focusMap.getValue("Playback")) { openSection("Playback", OverlayScreen.SettingsPlayback) }
         SettingsRow("Explore", icon = Icons.Rounded.Explore, focusRequester = focusMap.getValue("Explore")) { openSection("Explore", OverlayScreen.SettingsDiscover) }
@@ -181,6 +184,12 @@ fun SettingsRootScreen(
         SettingsRow("Storage", icon = Icons.Rounded.Storage, focusRequester = focusMap.getValue("Storage")) { openSection("Storage", OverlayScreen.SettingsStorage) }
         SettingsRow("Backup & Restore", icon = Icons.Rounded.Sync, focusRequester = focusMap.getValue("Backup & Restore")) { openSection("Backup & Restore", OverlayScreen.SettingsBackup) }
         SettingsRow("Account", icon = Icons.Rounded.Person, focusRequester = focusMap.getValue("Account")) { openSection("Account", OverlayScreen.SettingsAccount) }
+        SettingsRow(
+            "Check for Updates",
+            updater.subtitle,
+            icon = Icons.Rounded.SystemUpdate,
+            focusRequester = focusMap.getValue("Check for Updates"),
+        ) { updater.checkNow() }
         SettingsRow("About", icon = Icons.Rounded.Info, focusRequester = focusMap.getValue("About")) { openSection("About", OverlayScreen.SettingsAbout) }
     }
 }
@@ -410,6 +419,92 @@ fun SettingsAppearanceScreen(st: MainUiState, vm: AetherViewModel, onBack: () ->
         SettingsRow("Media Card Design", st.mediaCardDesign.label) { picker = "media" }
         SettingsRow("Channel Card Design", st.channelCardDesign.label) { picker = "channel" }
         SettingsRow("Quality & Size badges", st.badgesMode) { picker = "badges" }
+
+        fun tmdbScopeSummary(onlySelected: Boolean, included: Int, excluded: Int): String = when {
+            onlySelected && included == 0 -> "Only selected · none"
+            onlySelected -> "Only selected · $included"
+            excluded == 0 -> "All channels & chats"
+            else -> "All except $excluded excluded"
+        }
+
+        Text("TMDB Metadata", color = Palette.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp, start = 8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvFocusRing(RoundedCornerShape(14.dp), 1.02f)
+                .clickable { vm.setTmdbChannelCovers(!st.tmdbChannelCovers) }
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("TMDB channel covers", color = Palette.Text, fontSize = 15.sp)
+                Text(
+                    if (st.tmdbChannelCovers) "Use TMDB posters when no Telegram photo" else "Telegram channel photo only",
+                    color = Palette.Muted,
+                    fontSize = 12.sp,
+                )
+            }
+            Switch(checked = st.tmdbChannelCovers, onCheckedChange = null)
+        }
+        if (st.tmdbChannelCovers) {
+            SettingsRow(
+                "Channel covers · Apply / Ignore",
+                tmdbScopeSummary(st.tmdbCoverOnlySelected, st.tmdbCoverIncludedChatIds.size, st.tmdbCoverExcludedChatIds.size),
+            ) { picker = "tmdb_covers" }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvFocusRing(RoundedCornerShape(14.dp), 1.02f)
+                .clickable { vm.setTmdbMediaThumbnails(!st.tmdbMediaThumbnails) }
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("TMDB media thumbnails", color = Palette.Text, fontSize = 15.sp)
+                Text(
+                    if (st.tmdbMediaThumbnails) "Use TMDB covers & episode stills" else "Telegram thumbnails only",
+                    color = Palette.Muted,
+                    fontSize = 12.sp,
+                )
+            }
+            Switch(checked = st.tmdbMediaThumbnails, onCheckedChange = null)
+        }
+        if (st.tmdbMediaThumbnails) {
+            SettingsRow(
+                "Media thumbnails · Apply / Ignore",
+                tmdbScopeSummary(st.tmdbThumbOnlySelected, st.tmdbThumbIncludedChatIds.size, st.tmdbThumbExcludedChatIds.size),
+            ) { picker = "tmdb_thumbs" }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvFocusRing(RoundedCornerShape(14.dp), 1.02f)
+                .clickable { vm.setTmdbEpisodeTitles(!st.tmdbEpisodeTitles) }
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("TMDB media titles", color = Palette.Text, fontSize = 15.sp)
+                Text(
+                    if (st.tmdbEpisodeTitles) "Show clean TMDB titles + quality & source" else "Original Telegram filenames",
+                    color = Palette.Muted,
+                    fontSize = 12.sp,
+                )
+            }
+            Switch(checked = st.tmdbEpisodeTitles, onCheckedChange = null)
+        }
+        if (st.tmdbEpisodeTitles) {
+            SettingsRow(
+                "Media titles · Apply / Ignore",
+                tmdbScopeSummary(st.tmdbTitleOnlySelected, st.tmdbTitleIncludedChatIds.size, st.tmdbTitleExcludedChatIds.size),
+            ) { picker = "tmdb_titles" }
+        }
     }
 
     if (picker == "media" || picker == "channel") {
@@ -474,6 +569,110 @@ fun SettingsAppearanceScreen(st: MainUiState, vm: AetherViewModel, onBack: () ->
                     onClick = { picker = null },
                     modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp), 1.04f),
                 ) { Text("Cancel", color = Palette.Muted) }
+            },
+        )
+    } else if (picker == "tmdb_covers" || picker == "tmdb_thumbs" || picker == "tmdb_titles") {
+        val feature = when (picker) {
+            "tmdb_covers" -> TmdbFeature.COVERS
+            "tmdb_thumbs" -> TmdbFeature.THUMBS
+            else -> TmdbFeature.TITLES
+        }
+        val onlySelected = when (feature) {
+            TmdbFeature.COVERS -> st.tmdbCoverOnlySelected
+            TmdbFeature.THUMBS -> st.tmdbThumbOnlySelected
+            TmdbFeature.TITLES -> st.tmdbTitleOnlySelected
+        }
+        val selectedIds = when (feature) {
+            TmdbFeature.COVERS -> if (onlySelected) st.tmdbCoverIncludedChatIds else st.tmdbCoverExcludedChatIds
+            TmdbFeature.THUMBS -> if (onlySelected) st.tmdbThumbIncludedChatIds else st.tmdbThumbExcludedChatIds
+            TmdbFeature.TITLES -> if (onlySelected) st.tmdbTitleIncludedChatIds else st.tmdbTitleExcludedChatIds
+        }
+        var chatQuery by remember(picker) { mutableStateOf("") }
+        val hiddenIds = remember(st.hiddenChannelIds, st.hiddenFolderIds, st.folderChatIds) {
+            st.hiddenChannelIds + st.hiddenFolderIds.flatMap { st.folderChatIds[it].orEmpty() }
+        }
+        val filteredChats = remember(st.channels, hiddenIds, chatQuery, selectedIds) {
+            st.channels
+                .filter { ch ->
+                    ch.chatId !in hiddenIds &&
+                        (chatQuery.isBlank() || ch.title.contains(chatQuery, ignoreCase = true))
+                }
+                .sortedByDescending { it.chatId in selectedIds }
+        }
+        AlertDialog(
+            onDismissRequest = { picker = null },
+            containerColor = Palette.CardElevated,
+            title = { Text("${feature.label} · Apply / Ignore", color = Palette.Text, fontSize = 18.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        false to "All channels (ignore checked)",
+                        true to "Only checked channels",
+                    ).forEach { (mode, label) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusRing(RoundedCornerShape(10.dp), 1.02f)
+                                .clickable { vm.setTmdbOnlySelectedChats(feature, mode) }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        ) {
+                            RadioButton(selected = onlySelected == mode, onClick = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(label, color = Palette.Text, fontSize = 13.5.sp)
+                        }
+                    }
+                    androidx.compose.material3.OutlinedTextField(
+                        value = chatQuery,
+                        onValueChange = { chatQuery = it },
+                        placeholder = { Text("Search channels, groups, chats", color = Palette.Muted, fontSize = 13.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        if (onlySelected) "Enable ${feature.label.lowercase()} for:" else "Ignore ${feature.label.lowercase()} for:",
+                        color = Palette.Muted,
+                        fontSize = 12.sp,
+                    )
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
+                    ) {
+                        items(filteredChats.size, key = { filteredChats[it].chatId }) { idx ->
+                            val ch = filteredChats[idx]
+                            val checked = ch.chatId in selectedIds
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusRing(RoundedCornerShape(10.dp), 1.02f)
+                                    .clickable { vm.toggleTmdbChatSelection(feature, ch.chatId) }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                            ) {
+                                androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    ch.title,
+                                    color = Palette.Text,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { vm.clearTmdbChatSelection(feature) },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp), 1.04f),
+                ) { Text("Clear all", color = Palette.Muted) }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { picker = null },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp), 1.04f),
+                ) { Text("Done", color = Palette.Accent) }
             },
         )
     }
@@ -1328,7 +1527,7 @@ fun SettingsAboutScreen(onBack: () -> Unit) {
                 }
                 Column {
                     Text("Aether Stream", color = Palette.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("Version 1.0.0  •  Phone & Android TV", color = Palette.Muted, fontSize = 12.sp)
+                    Text("Version ${com.aetherstream.app.BuildConfig.VERSION_NAME}  •  Phone & Android TV", color = Palette.Muted, fontSize = 12.sp)
                 }
             }
             Spacer(Modifier.height(4.dp))

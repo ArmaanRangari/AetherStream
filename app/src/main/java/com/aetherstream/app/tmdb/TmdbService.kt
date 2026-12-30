@@ -48,7 +48,25 @@ data class TmdbImageAsset(
 )
 
 @Serializable
-data class TmdbImagesResponse(val logos: List<TmdbImageAsset> = emptyList())
+data class TmdbImagesResponse(
+    val logos: List<TmdbImageAsset> = emptyList(),
+    val posters: List<TmdbImageAsset> = emptyList(),
+)
+
+@Serializable
+data class TmdbSeason(
+    val id: Int = 0,
+    val name: String = "",
+    @SerialName("season_number") val seasonNumber: Int = 0,
+    @SerialName("poster_path") val posterPath: String? = null,
+    @SerialName("air_date") val airDate: String? = null,
+)
+
+data class TmdbPosterOption(
+    val label: String,
+    val posterPath: String,
+    val seasonNumber: Int? = null,
+)
 
 @Serializable
 data class TmdbReleaseDateEntry(val certification: String = "")
@@ -104,6 +122,7 @@ data class TmdbDetailResponse(
     val runtime: Int? = null,
     @SerialName("episode_run_time") val episodeRunTime: List<Int> = emptyList(),
     @SerialName("number_of_seasons") val numberOfSeasons: Int? = null,
+    val seasons: List<TmdbSeason> = emptyList(),
     @SerialName("backdrop_path") val backdropPath: String? = null,
     @SerialName("poster_path") val posterPath: String? = null,
     @SerialName("vote_average") val voteAverage: Double = 0.0,
@@ -158,9 +177,30 @@ data class TmdbDetailResponse(
             ?: videos.results.firstOrNull { it.site.equals("YouTube", true) }?.key
 }
 
+@Serializable
+data class TmdbPosterDetails(
+    @SerialName("poster_path") val posterPath: String? = null,
+    val seasons: List<TmdbSeason> = emptyList(),
+    val images: TmdbImagesResponse = TmdbImagesResponse(),
+)
+
+@Serializable
+data class TmdbEpisodeStill(
+    @SerialName("episode_number") val episodeNumber: Int = 0,
+    val name: String = "",
+    @SerialName("still_path") val stillPath: String? = null,
+)
+
+@Serializable
+data class TmdbSeasonDetailResponse(
+    @SerialName("season_number") val seasonNumber: Int = 0,
+    @SerialName("poster_path") val posterPath: String? = null,
+    val episodes: List<TmdbEpisodeStill> = emptyList(),
+)
+
 class TmdbService {
     private val http = OkHttpClient()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     suspend fun getPopular(apiKey: String, type: String): List<TmdbTitle> = fetchList(
         apiKey,
@@ -199,9 +239,53 @@ class TmdbService {
     suspend fun getDetails(apiKey: String, id: Int, isTv: Boolean): TmdbDetailResponse? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext null
         val seg = if (isTv) "tv" else "movie"
-        val url = "https://api.themoviedb.org/3/$seg/$id?api_key=$apiKey&append_to_response=credits,videos,images,release_dates,content_ratings,similar&include_image_language=en,null"
+        val url = "https://api.themoviedb.org/3/$seg/$id?api_key=$apiKey&append_to_response=credits,videos,images,release_dates,content_ratings,similar&include_image_language=en,hi,null"
         val body = fetch(url) ?: return@withContext null
         runCatching { json.decodeFromString<TmdbDetailResponse>(body) }.getOrNull()
+    }
+
+    suspend fun getPosterOptions(
+        apiKey: String,
+        id: Int,
+        isTv: Boolean,
+        fallbackPosterPath: String? = null,
+    ): List<TmdbPosterOption> = withContext(Dispatchers.IO) {
+        val out = mutableListOf<TmdbPosterOption>()
+        val seen = HashSet<String>()
+        fun add(label: String, path: String?, seasonNumber: Int? = null) {
+            if (!path.isNullOrBlank() && seen.add(path)) {
+                out += TmdbPosterOption(label = label, posterPath = path, seasonNumber = seasonNumber)
+            }
+        }
+        val seg = if (isTv) "tv" else "movie"
+        val url = "https://api.themoviedb.org/3/$seg/$id?api_key=$apiKey&append_to_response=images&include_image_language=en,hi,null"
+        val body = fetch(url)
+        val details = body?.let { runCatching { json.decodeFromString<TmdbPosterDetails>(it) }.getOrNull() }
+        if (details == null) {
+            add("Main", fallbackPosterPath)
+            return@withContext out
+        }
+        add("Main", details.posterPath ?: fallbackPosterPath)
+        if (isTv) {
+            details.seasons
+                .filter { it.seasonNumber > 0 && !it.posterPath.isNullOrBlank() }
+                .sortedBy { it.seasonNumber }
+                .forEach { s -> add("S${s.seasonNumber}", s.posterPath, s.seasonNumber) }
+            details.seasons
+                .firstOrNull { it.seasonNumber == 0 && !it.posterPath.isNullOrBlank() }
+                ?.let { s -> add("Spec", s.posterPath, 0) }
+        }
+        var altIdx = 1
+        details.images.posters
+            .filter { it.filePath.isNotBlank() }
+            .sortedByDescending { (if (it.lang == "en" || it.lang == null) 50.0 else 0.0) + it.voteAverage }
+            .forEach { img ->
+                if (altIdx <= 6 && seen.add(img.filePath)) {
+                    out += TmdbPosterOption(label = "Alt $altIdx", posterPath = img.filePath)
+                    altIdx++
+                }
+            }
+        out
     }
 
     private suspend fun fetchList(apiKey: String, url: String, fallbackMediaType: String?): List<TmdbTitle> =
@@ -213,6 +297,14 @@ class TmdbService {
                     if (item.mediaType == null && fallbackMediaType != null) item.copy(mediaType = fallbackMediaType) else item
                 }
             }.getOrDefault(emptyList())
+        }
+
+    suspend fun getSeasonDetails(apiKey: String, tvId: Int, seasonNumber: Int): TmdbSeasonDetailResponse? =
+        withContext(Dispatchers.IO) {
+            if (apiKey.isBlank() || seasonNumber < 0) return@withContext null
+            val url = "https://api.themoviedb.org/3/tv/$tvId/season/$seasonNumber?api_key=$apiKey"
+            val body = fetch(url) ?: return@withContext null
+            runCatching { json.decodeFromString<TmdbSeasonDetailResponse>(body) }.getOrNull()
         }
 
     private fun fetch(url: String): String? = runCatching {

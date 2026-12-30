@@ -80,6 +80,7 @@ data class MainUiState(
     val isLoadingMoreChannelMedia: Boolean = false,
     val thumbsByFileId: Map<Int, String> = emptyMap(),
     val mediaCoversByKey: Map<String, String> = emptyMap(),
+    val episodeTitlesByKey: Map<String, String> = emptyMap(),
     val channelCoversByChatId: Map<Long, ChannelCoverArt> = emptyMap(),
     val watchProgress: List<WatchProgress> = emptyList(),
     val searchQuery: String = "",
@@ -103,6 +104,19 @@ data class MainUiState(
     val episodeTemplate: String = "S E",
     val mediaCardDesign: CardDesign = CardDesign.WIDE,
     val channelCardDesign: CardDesign = CardDesign.PORTRAIT,
+    val libraryOrder: List<String> = emptyList(),
+    val tmdbChannelCovers: Boolean = true,
+    val tmdbMediaThumbnails: Boolean = true,
+    val tmdbEpisodeTitles: Boolean = true,
+    val tmdbCoverOnlySelected: Boolean = false,
+    val tmdbCoverExcludedChatIds: Set<Long> = emptySet(),
+    val tmdbCoverIncludedChatIds: Set<Long> = emptySet(),
+    val tmdbThumbOnlySelected: Boolean = false,
+    val tmdbThumbExcludedChatIds: Set<Long> = emptySet(),
+    val tmdbThumbIncludedChatIds: Set<Long> = emptySet(),
+    val tmdbTitleOnlySelected: Boolean = false,
+    val tmdbTitleExcludedChatIds: Set<Long> = emptySet(),
+    val tmdbTitleIncludedChatIds: Set<Long> = emptySet(),
     val showSeeAllCards: Boolean = true,
     val badgesMode: String = "Search only",
     val contentControlsEnabled: Boolean = false,
@@ -162,11 +176,30 @@ class AetherViewModel : ViewModel() {
             swipeBrightness = app.prefs.swipeBrightness,
             swipeVolume = app.prefs.swipeVolume,
             doubleBackToExit = app.prefs.doubleBackToExit,
+            libraryOrder = app.prefs.libraryOrder,
+            tmdbChannelCovers = app.prefs.tmdbChannelCovers,
+            tmdbMediaThumbnails = app.prefs.tmdbMediaThumbnails,
+            tmdbEpisodeTitles = app.prefs.tmdbEpisodeTitles,
+            tmdbCoverOnlySelected = app.prefs.tmdbCoverOnlySelected,
+            tmdbCoverExcludedChatIds = app.prefs.tmdbCoverExcludedChatIds,
+            tmdbCoverIncludedChatIds = app.prefs.tmdbCoverIncludedChatIds,
+            tmdbThumbOnlySelected = app.prefs.tmdbThumbOnlySelected,
+            tmdbThumbExcludedChatIds = app.prefs.tmdbThumbExcludedChatIds,
+            tmdbThumbIncludedChatIds = app.prefs.tmdbThumbIncludedChatIds,
+            tmdbTitleOnlySelected = app.prefs.tmdbTitleOnlySelected,
+            tmdbTitleExcludedChatIds = app.prefs.tmdbTitleExcludedChatIds,
+            tmdbTitleIncludedChatIds = app.prefs.tmdbTitleIncludedChatIds,
         ),
     )
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
     init {
+        val cachedThumbs = loadThumbCache()
+        if (cachedThumbs.isNotEmpty()) { _state.update { it.copy(thumbsByFileId = cachedThumbs + it.thumbsByFileId) } }
+        val cachedCovers = loadMediaCoverCache()
+        if (cachedCovers.isNotEmpty()) { _state.update { it.copy(mediaCoversByKey = cachedCovers + it.mediaCoversByKey) } }
+        val cachedEpTitles = loadEpisodeTitleCache()
+        if (cachedEpTitles.isNotEmpty()) { _state.update { it.copy(episodeTitlesByKey = cachedEpTitles + it.episodeTitlesByKey) } }
         viewModelScope.launch {
             app.tdlib.authState.collect { st ->
                 if (st is TgAuthState.Ready) {
@@ -206,6 +239,109 @@ class AetherViewModel : ViewModel() {
         } else {
             action()
         }
+    }
+
+    fun setLibraryOrder(order: List<String>) {
+        val clean = order.distinct()
+        app.prefs.libraryOrder = clean
+        _state.update { it.copy(libraryOrder = clean) }
+    }
+
+    fun setTmdbChannelCovers(enabled: Boolean) {
+        app.prefs.tmdbChannelCovers = enabled
+        _state.update { it.copy(tmdbChannelCovers = enabled) }
+    }
+
+    fun setTmdbMediaThumbnails(enabled: Boolean) {
+        app.prefs.tmdbMediaThumbnails = enabled
+        _state.update { it.copy(tmdbMediaThumbnails = enabled) }
+    }
+
+    fun setTmdbEpisodeTitles(enabled: Boolean) {
+        app.prefs.tmdbEpisodeTitles = enabled
+        _state.update { it.copy(tmdbEpisodeTitles = enabled) }
+    }
+
+    fun setTmdbOnlySelectedChats(feature: TmdbFeature, onlySelected: Boolean) {
+        when (feature) {
+            TmdbFeature.COVERS -> {
+                app.prefs.tmdbCoverOnlySelected = onlySelected
+                _state.update { it.copy(tmdbCoverOnlySelected = onlySelected) }
+            }
+            TmdbFeature.THUMBS -> {
+                app.prefs.tmdbThumbOnlySelected = onlySelected
+                _state.update { it.copy(tmdbThumbOnlySelected = onlySelected) }
+            }
+            TmdbFeature.TITLES -> {
+                app.prefs.tmdbTitleOnlySelected = onlySelected
+                _state.update { it.copy(tmdbTitleOnlySelected = onlySelected) }
+            }
+        }
+    }
+
+    fun toggleTmdbChatSelection(feature: TmdbFeature, chatId: Long) {
+        val st = _state.value
+        when (feature) {
+            TmdbFeature.COVERS -> if (st.tmdbCoverOnlySelected) {
+                val next = if (chatId in st.tmdbCoverIncludedChatIds) st.tmdbCoverIncludedChatIds - chatId else st.tmdbCoverIncludedChatIds + chatId
+                app.prefs.tmdbCoverIncludedChatIds = next
+                _state.update { it.copy(tmdbCoverIncludedChatIds = next) }
+            } else {
+                val next = if (chatId in st.tmdbCoverExcludedChatIds) st.tmdbCoverExcludedChatIds - chatId else st.tmdbCoverExcludedChatIds + chatId
+                app.prefs.tmdbCoverExcludedChatIds = next
+                _state.update { it.copy(tmdbCoverExcludedChatIds = next) }
+            }
+            TmdbFeature.THUMBS -> if (st.tmdbThumbOnlySelected) {
+                val next = if (chatId in st.tmdbThumbIncludedChatIds) st.tmdbThumbIncludedChatIds - chatId else st.tmdbThumbIncludedChatIds + chatId
+                app.prefs.tmdbThumbIncludedChatIds = next
+                _state.update { it.copy(tmdbThumbIncludedChatIds = next) }
+            } else {
+                val next = if (chatId in st.tmdbThumbExcludedChatIds) st.tmdbThumbExcludedChatIds - chatId else st.tmdbThumbExcludedChatIds + chatId
+                app.prefs.tmdbThumbExcludedChatIds = next
+                _state.update { it.copy(tmdbThumbExcludedChatIds = next) }
+            }
+            TmdbFeature.TITLES -> if (st.tmdbTitleOnlySelected) {
+                val next = if (chatId in st.tmdbTitleIncludedChatIds) st.tmdbTitleIncludedChatIds - chatId else st.tmdbTitleIncludedChatIds + chatId
+                app.prefs.tmdbTitleIncludedChatIds = next
+                _state.update { it.copy(tmdbTitleIncludedChatIds = next) }
+            } else {
+                val next = if (chatId in st.tmdbTitleExcludedChatIds) st.tmdbTitleExcludedChatIds - chatId else st.tmdbTitleExcludedChatIds + chatId
+                app.prefs.tmdbTitleExcludedChatIds = next
+                _state.update { it.copy(tmdbTitleExcludedChatIds = next) }
+            }
+        }
+    }
+
+    fun clearTmdbChatSelection(feature: TmdbFeature) {
+        val st = _state.value
+        when (feature) {
+            TmdbFeature.COVERS -> if (st.tmdbCoverOnlySelected) {
+                app.prefs.tmdbCoverIncludedChatIds = emptySet()
+                _state.update { it.copy(tmdbCoverIncludedChatIds = emptySet()) }
+            } else {
+                app.prefs.tmdbCoverExcludedChatIds = emptySet()
+                _state.update { it.copy(tmdbCoverExcludedChatIds = emptySet()) }
+            }
+            TmdbFeature.THUMBS -> if (st.tmdbThumbOnlySelected) {
+                app.prefs.tmdbThumbIncludedChatIds = emptySet()
+                _state.update { it.copy(tmdbThumbIncludedChatIds = emptySet()) }
+            } else {
+                app.prefs.tmdbThumbExcludedChatIds = emptySet()
+                _state.update { it.copy(tmdbThumbExcludedChatIds = emptySet()) }
+            }
+            TmdbFeature.TITLES -> if (st.tmdbTitleOnlySelected) {
+                app.prefs.tmdbTitleIncludedChatIds = emptySet()
+                _state.update { it.copy(tmdbTitleIncludedChatIds = emptySet()) }
+            } else {
+                app.prefs.tmdbTitleExcludedChatIds = emptySet()
+                _state.update { it.copy(tmdbTitleExcludedChatIds = emptySet()) }
+            }
+        }
+    }
+
+    fun resetLibraryOrder() {
+        app.prefs.libraryOrder = emptyList()
+        _state.update { it.copy(libraryOrder = emptyList()) }
     }
 
     fun requestMediaPlay(item: MediaItem, onAllowed: () -> Unit) {
@@ -508,15 +644,24 @@ class AetherViewModel : ViewModel() {
     private val inFlightFiles = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
     private val inFlightCovers = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
+    private val verifiedFileIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
     fun ensureFileDownloaded(fileId: Int?) {
         if (fileId == null || fileId <= 0) return
-        if (_state.value.thumbsByFileId.containsKey(fileId)) return
+        if (verifiedFileIds.contains(fileId) && _state.value.thumbsByFileId.containsKey(fileId)) return
         if (!inFlightFiles.add(fileId)) return
         viewModelScope.launch {
             try {
                 val path = app.tdlib.downloadSmallFile(fileId)
+                verifiedFileIds.add(fileId)
                 if (path != null) {
-                    _state.update { it.copy(thumbsByFileId = it.thumbsByFileId + (fileId to path)) }
+                    if (_state.value.thumbsByFileId[fileId] != path) {
+                        _state.update { it.copy(thumbsByFileId = it.thumbsByFileId + (fileId to path)) }
+                        scheduleSaveThumbCache()
+                    }
+                } else if (_state.value.thumbsByFileId.containsKey(fileId)) {
+                    _state.update { it.copy(thumbsByFileId = it.thumbsByFileId - fileId) }
+                    scheduleSaveThumbCache()
                 }
             } finally {
                 inFlightFiles.remove(fileId)
@@ -532,6 +677,133 @@ class AetherViewModel : ViewModel() {
 
     private val tmdbCoverQueryCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val tmdbCoverInFlight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<String?>>()
+    private data class TmdbResolvedShow(val id: Int, val isTv: Boolean, val defaultUrl: String, val title: String = "", val year: String = "")
+    private val tmdbShowMatchCache = java.util.concurrent.ConcurrentHashMap<String, TmdbResolvedShow>()
+    private val tmdbShowMatchInFlight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<TmdbResolvedShow?>>()
+    private val tmdbSeasonCache = java.util.concurrent.ConcurrentHashMap<String, com.aetherstream.app.tmdb.TmdbSeasonDetailResponse>()
+    private val tmdbSeasonInFlight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<com.aetherstream.app.tmdb.TmdbSeasonDetailResponse?>>()
+    private val thumbCacheFile get() = java.io.File(app.filesDir, "thumbs_cache.json")
+    private var saveThumbCacheJob: kotlinx.coroutines.Job? = null
+
+    private fun loadThumbCache(): Map<Int, String> = runCatching {
+        if (!thumbCacheFile.exists()) return emptyMap()
+        val obj = org.json.JSONObject(thumbCacheFile.readText())
+        val out = LinkedHashMap<Int, String>(obj.length())
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val id = k.toIntOrNull() ?: continue
+            val path = obj.optString(k, "")
+            if (path.isNotBlank() && java.io.File(path).exists()) out[id] = path
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    private fun scheduleSaveThumbCache() {
+        saveThumbCacheJob?.cancel()
+        saveThumbCacheJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(600)
+            runCatching {
+                val snap = _state.value.thumbsByFileId
+                val trimmed = if (snap.size > 3000) snap.entries.toList().takeLast(3000) else snap.entries.toList()
+                val obj = org.json.JSONObject()
+                for ((k, v) in trimmed) obj.put(k.toString(), v)
+                val tmp = java.io.File(app.filesDir, "thumbs_cache.json.tmp")
+                tmp.writeText(obj.toString())
+                if (!tmp.renameTo(thumbCacheFile)) {
+                    tmp.copyTo(thumbCacheFile, overwrite = true)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
+    private val episodeTitleCacheFile get() = java.io.File(app.filesDir, "episode_titles_cache.json")
+    private var saveEpisodeTitleCacheJob: kotlinx.coroutines.Job? = null
+
+    private fun loadEpisodeTitleCache(): Map<String, String> = runCatching {
+        if (!episodeTitleCacheFile.exists()) return emptyMap()
+        val obj = org.json.JSONObject(episodeTitleCacheFile.readText())
+        val out = LinkedHashMap<String, String>(obj.length())
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optString(k, "")
+            if (v.isNotBlank()) out[k] = v
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    private fun scheduleSaveEpisodeTitleCache() {
+        saveEpisodeTitleCacheJob?.cancel()
+        saveEpisodeTitleCacheJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(600)
+            runCatching {
+                val snap = _state.value.episodeTitlesByKey
+                val trimmed = if (snap.size > 2500) snap.entries.toList().takeLast(2500) else snap.entries.toList()
+                val obj = org.json.JSONObject()
+                for ((k, v) in trimmed) obj.put(k, v)
+                val tmp = java.io.File(app.filesDir, "episode_titles_cache.json.tmp")
+                tmp.writeText(obj.toString())
+                if (!tmp.renameTo(episodeTitleCacheFile)) {
+                    tmp.copyTo(episodeTitleCacheFile, overwrite = true)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
+    private val mediaCoverCacheFile get() = java.io.File(app.filesDir, "media_covers_cache.json")
+    private var saveMediaCoverCacheJob: kotlinx.coroutines.Job? = null
+
+    private fun loadMediaCoverCache(): Map<String, String> = runCatching {
+        if (!mediaCoverCacheFile.exists()) return emptyMap()
+        val obj = org.json.JSONObject(mediaCoverCacheFile.readText())
+        val out = LinkedHashMap<String, String>(obj.length())
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optString(k, "")
+            if (v.isNotBlank()) out[k] = v
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    private fun scheduleSaveMediaCoverCache() {
+        saveMediaCoverCacheJob?.cancel()
+        saveMediaCoverCacheJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(600)
+            runCatching {
+                val snap = _state.value.mediaCoversByKey
+                val trimmed = if (snap.size > 2500) snap.entries.toList().takeLast(2500) else snap.entries.toList()
+                val obj = org.json.JSONObject()
+                for ((k, v) in trimmed) obj.put(k, v)
+                val tmp = java.io.File(app.filesDir, "media_covers_cache.json.tmp")
+                tmp.writeText(obj.toString())
+                if (!tmp.renameTo(mediaCoverCacheFile)) {
+                    tmp.copyTo(mediaCoverCacheFile, overwrite = true)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
+    private fun extractSeasonEpisode(rawTitle: String, rawFileName: String, channelTitle: String): Pair<Int?, Int?> {
+        val primary = "$rawTitle $rawFileName".replace('_', ' ')
+        val seRegex = Regex("""(?i)\b(?:S0?(\d{1,2})[\s._-]*E(?:P)?0?(\d{1,3})|Season[\s._-]*0?(\d{1,2})[\s._-]*(?:Episode|Ep)[\s._-]*0?(\d{1,3})|(\d{1,2})x0?(\d{1,3}))\b""")
+        seRegex.find(primary)?.let { m ->
+            val s = (m.groupValues[1].ifBlank { m.groupValues[3] }.ifBlank { m.groupValues[5] }).toIntOrNull()
+            val e = (m.groupValues[2].ifBlank { m.groupValues[4] }.ifBlank { m.groupValues[6] }).toIntOrNull()
+            if (s != null && e != null) return s to e
+        }
+        val season = extractSeasonNumber(rawTitle)
+            ?: extractSeasonNumber(rawFileName)
+            ?: extractSeasonNumber(channelTitle)
+        val epRegex = Regex("""(?i)(?:\b(?:episode|ep)[\s._-]*0?(\d{1,3})\b|\bE0?(\d{1,3})\b)""")
+        val epMatch = epRegex.find(primary)
+        val episode = epMatch?.let { (it.groupValues[1].ifBlank { it.groupValues[2] }).toIntOrNull() }
+        return season to episode
+    }
 
     private val nonTmdbChannelRegex = Regex(
         "(?i)\\b(music|songs?|audio|mp3|mv|status|reels?|shorts?|clips?|memes?|edits?|wallpapers?|saved\\s*messages?|downloads?)\\b",
@@ -594,10 +866,26 @@ class AetherViewModel : ViewModel() {
 
     fun cleanChannelTitleForSearch(raw: String): String = cleanTmdbTitle(raw, stripPartMarkers = true).ifBlank { raw.trim() }
 
+    fun extractSeasonNumber(raw: String): Int? {
+        val m = Regex("""(?i)\b(?:season\s*0?(\d{1,2})|s0?(\d{1,2})(?:\b|e\d))""").find(raw) ?: return null
+        return (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
+    }
+
     suspend fun searchTmdbPostersForChannel(query: String): List<TmdbTitle> {
         val key = app.prefs.tmdbApiKey
         if (key.isBlank() || query.isBlank()) return emptyList()
-        return app.tmdb.searchMulti(key, query.trim()).filter { !it.posterPath.isNullOrBlank() }
+        val stripped = query.replace(Regex("""(?i)\b(?:season\s*\d{1,2}|s\d{1,2})\b"""), "").trim()
+        val q = stripped.ifBlank { query.trim() }
+        return app.tmdb.searchMulti(key, q).filter { !it.posterPath.isNullOrBlank() }
+    }
+
+    suspend fun getTmdbPosterOptions(title: TmdbTitle): List<com.aetherstream.app.tmdb.TmdbPosterOption> {
+        val key = app.prefs.tmdbApiKey
+        if (key.isBlank()) {
+            val p = title.posterPath ?: return emptyList()
+            return listOf(com.aetherstream.app.tmdb.TmdbPosterOption("Main", p))
+        }
+        return app.tmdb.getPosterOptions(key, title.id, title.isTv, title.posterPath)
     }
 
     suspend fun uploadChannelPfp(chatId: Long, localFilePath: String): Result<Unit> {
@@ -670,13 +958,80 @@ class AetherViewModel : ViewModel() {
         }
     }
 
+    private val ytHttpClient: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+    private val ytThumbQueryCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val musicChannelNameRegex = Regex("(?i)\\b(music|songs?|mv|audio|beats|lyrical|jukebox|ost)\\b")
+
+    private suspend fun resolveYouTubeThumb(item: MediaItem): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        try {
+            val rawCombined = "${item.caption} ${item.rawFileName} ${item.meta.displayTitle}"
+            val directId = Regex("""(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/shorts/)([A-Za-z0-9_-]{11})""")
+                .find(rawCombined)?.groupValues?.get(1)
+                ?: Regex("""\[([A-Za-z0-9_-]{11})\]""").find(item.rawFileName)?.groupValues?.get(1)
+
+            val query = item.meta.displayTitle
+                .replace(Regex("""(?i)\.(mp4|mkv|webm|mov|avi)$"""), "")
+                .replace(Regex("""(?i)\b(2160p|1080p|720p|480p|web[\s._-]?dl|webrip|bluray|x26[45]|h\.?26[45]|hevc)\b.*$"""), "")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .take(100)
+
+            val cacheKey = directId ?: query.lowercase()
+            if (cacheKey.isBlank()) return@withContext null
+            ytThumbQueryCache[cacheKey]?.let { return@withContext it }
+
+            val videoId = directId ?: run {
+                val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+                val req = okhttp3.Request.Builder()
+                    .url("https://www.youtube.com/results?search_query=$encoded")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .build()
+                ytHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@run null
+                    val html = resp.body?.string().orEmpty()
+                    Regex(""""videoId":"([A-Za-z0-9_-]{11})"""").find(html)?.groupValues?.get(1)
+                }
+            } ?: return@withContext null
+
+            val candidates = listOf(
+                "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
+                "https://i.ytimg.com/vi/$videoId/hq720.jpg",
+                "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+            )
+            var bestUrl = candidates.last()
+            for (u in candidates.dropLast(1)) {
+                val ok = runCatching {
+                    val head = okhttp3.Request.Builder().url(u).head().build()
+                    ytHttpClient.newCall(head).execute().use { it.isSuccessful }
+                }.getOrDefault(false)
+                if (ok) {
+                    bestUrl = u
+                    break
+                }
+            }
+            ytThumbQueryCache[cacheKey] = bestUrl
+            bestUrl
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun ensureMediaCover(item: MediaItem) {
         if (item.thumbFileId != null) {
             ensureFileDownloaded(item.thumbFileId)
         }
         val key = app.prefs.tmdbApiKey
         if (key.isBlank()) return
-        if (_state.value.mediaCoversByKey.containsKey(item.key)) return
+        val hasCover = _state.value.mediaCoversByKey.containsKey(item.key)
+        val hasTitle = _state.value.episodeTitlesByKey.containsKey(item.key)
+        if (hasCover && hasTitle) return
         if (!inFlightCovers.add(item.key)) return
         viewModelScope.launch {
             try {
@@ -685,9 +1040,19 @@ class AetherViewModel : ViewModel() {
                 val combinedMeta = "$rawTitle ${item.rawFileName} $channelTitle".replace('_', ' ')
                 val looksLikeTv = Regex("(?i)\\b(S\\d{1,2}[\\s._-]*E\\d{1,3}|S\\d{1,2}|Season[\\s._-]*\\d+|Episode[\\s._-]*\\d+)\\b").containsMatchIn(combinedMeta)
 
-                // Never run TMDB lookups on music/clip channels or short non-TV videos (keep Telegram's real video thumb)
+                // Music videos: fetch 16:9 thumbnail from YouTube instead of TMDB
+                val isMusicItem = musicChannelNameRegex.containsMatchIn(channelTitle) || musicTitleRegex.containsMatchIn(rawTitle)
+                if (isMusicItem) {
+                    if (!hasCover) {
+                        val ytUrl = resolveYouTubeThumb(item)
+                        if (ytUrl != null) {
+                            _state.update { it.copy(mediaCoversByKey = it.mediaCoversByKey + (item.key to ytUrl)) }
+                            scheduleSaveMediaCoverCache()
+                        }
+                    }
+                    return@launch
+                }
                 if (nonTmdbChannelRegex.containsMatchIn(channelTitle)) return@launch
-                if (musicTitleRegex.containsMatchIn(rawTitle)) return@launch
                 if (!looksLikeTv && item.durationSec in 1..900 && item.thumbFileId != null) return@launch
 
                 fun normTitle(s: String): String =
@@ -732,16 +1097,17 @@ class AetherViewModel : ViewModel() {
                         ?: if (allowChannelFallback) yearRegex.find(channelTitle)?.groupValues?.get(1) else null
                 }
 
-                var resolvedUrl: String? = null
+                val (seasonNum, episodeNum) = extractSeasonEpisode(rawTitle, item.rawFileName, channelTitle)
+                var resolvedMatch: TmdbResolvedShow? = null
                 for (q in candidates) {
                     val cacheKey = "${q.lowercase()}|${targetYear.orEmpty()}|$looksLikeTv"
-                    val cached = tmdbCoverQueryCache[cacheKey]
-                    if (!cached.isNullOrBlank()) {
-                        resolvedUrl = cached
+                    val cached = tmdbShowMatchCache[cacheKey]
+                    if (cached != null) {
+                        resolvedMatch = cached
                         break
                     }
 
-                    val deferred = tmdbCoverInFlight.computeIfAbsent(cacheKey) {
+                    val deferred = tmdbShowMatchInFlight.computeIfAbsent(cacheKey) {
                         viewModelScope.async {
                             try {
                                 val qNorm = normTitle(q)
@@ -789,27 +1155,83 @@ class AetherViewModel : ViewModel() {
                                 val minAccept = if (targetYear != null) 140 else 95
                                 val hit = if (best != null && best.second >= minAccept) best.first else null
                                 val path = hit?.backdropPath ?: hit?.posterPath
-                                if (!path.isNullOrBlank()) {
-                                    "https://image.tmdb.org/t/p/w780$path".also { tmdbCoverQueryCache[cacheKey] = it }
+                                if (hit != null && !path.isNullOrBlank()) {
+                                    TmdbResolvedShow(
+                                        id = hit.id,
+                                        isTv = hit.isTv,
+                                        defaultUrl = "https://image.tmdb.org/t/p/w780$path",
+                                        title = hit.displayTitle.trim(),
+                                        year = hit.displayYear.trim(),
+                                    ).also { tmdbShowMatchCache[cacheKey] = it }
                                 } else {
                                     null
                                 }
                             } catch (_: Throwable) {
                                 null
                             } finally {
-                                tmdbCoverInFlight.remove(cacheKey)
+                                tmdbShowMatchInFlight.remove(cacheKey)
                             }
                         }
                     }
 
-                    val url = deferred.await()
-                    if (!url.isNullOrBlank()) {
-                        resolvedUrl = url
+                    val match = deferred.await()
+                    if (match != null) {
+                        resolvedMatch = match
                         break
                     }
                 }
+
+                var resolvedUrl: String? = resolvedMatch?.defaultUrl
+                var savedTitle = false
+                if (resolvedMatch != null && resolvedMatch.isTv && seasonNum != null) {
+                    val sKey = "${resolvedMatch.id}|$seasonNum"
+                    val seasonDetail = tmdbSeasonCache[sKey] ?: tmdbSeasonInFlight.computeIfAbsent(sKey) {
+                        viewModelScope.async {
+                            try {
+                                app.tmdb.getSeasonDetails(key, resolvedMatch.id, seasonNum)
+                                    ?.also { tmdbSeasonCache[sKey] = it }
+                            } catch (_: Throwable) {
+                                null
+                            } finally {
+                                tmdbSeasonInFlight.remove(sKey)
+                            }
+                        }
+                    }.await()
+
+                    if (seasonDetail != null) {
+                        val epObj = episodeNum?.let { ep ->
+                            seasonDetail.episodes.firstOrNull { it.episodeNumber == ep }
+                        }
+                        val epStill = epObj?.stillPath
+                        resolvedUrl = when {
+                            !epStill.isNullOrBlank() -> "https://image.tmdb.org/t/p/w780$epStill"
+                            !seasonDetail.posterPath.isNullOrBlank() -> "https://image.tmdb.org/t/p/w500${seasonDetail.posterPath}"
+                            else -> resolvedMatch.defaultUrl
+                        }
+                        if (episodeNum != null) {
+                            val code = "S%02dE%02d".format(seasonNum, episodeNum)
+                            val epName = epObj?.name?.trim().orEmpty().ifBlank { resolvedMatch.title }
+                            if (epName.isNotBlank()) {
+                                _state.update { it.copy(episodeTitlesByKey = it.episodeTitlesByKey + (item.key to "$code\t$epName")) }
+                                scheduleSaveEpisodeTitleCache()
+                                savedTitle = true
+                            }
+                        }
+                    }
+                }
+                if (!savedTitle && resolvedMatch != null && resolvedMatch.title.isNotBlank()) {
+                    val tag = when {
+                        seasonNum != null && episodeNum != null -> "S%02dE%02d".format(seasonNum, episodeNum)
+                        resolvedMatch.year.isNotBlank() -> resolvedMatch.year
+                        else -> targetYear.orEmpty()
+                    }
+                    _state.update { it.copy(episodeTitlesByKey = it.episodeTitlesByKey + (item.key to "$tag\t${resolvedMatch.title}")) }
+                    scheduleSaveEpisodeTitleCache()
+                }
+
                 if (resolvedUrl != null) {
                     _state.update { it.copy(mediaCoversByKey = it.mediaCoversByKey + (item.key to resolvedUrl)) }
+                    scheduleSaveMediaCoverCache()
                 }
             } finally {
                 inFlightCovers.remove(item.key)
@@ -1083,6 +1505,19 @@ class AetherViewModel : ViewModel() {
                 swipeBrightness = app.prefs.swipeBrightness,
                 swipeVolume = app.prefs.swipeVolume,
                 doubleBackToExit = app.prefs.doubleBackToExit,
+            libraryOrder = app.prefs.libraryOrder,
+            tmdbChannelCovers = app.prefs.tmdbChannelCovers,
+            tmdbMediaThumbnails = app.prefs.tmdbMediaThumbnails,
+            tmdbEpisodeTitles = app.prefs.tmdbEpisodeTitles,
+            tmdbCoverOnlySelected = app.prefs.tmdbCoverOnlySelected,
+            tmdbCoverExcludedChatIds = app.prefs.tmdbCoverExcludedChatIds,
+            tmdbCoverIncludedChatIds = app.prefs.tmdbCoverIncludedChatIds,
+            tmdbThumbOnlySelected = app.prefs.tmdbThumbOnlySelected,
+            tmdbThumbExcludedChatIds = app.prefs.tmdbThumbExcludedChatIds,
+            tmdbThumbIncludedChatIds = app.prefs.tmdbThumbIncludedChatIds,
+            tmdbTitleOnlySelected = app.prefs.tmdbTitleOnlySelected,
+            tmdbTitleExcludedChatIds = app.prefs.tmdbTitleExcludedChatIds,
+            tmdbTitleIncludedChatIds = app.prefs.tmdbTitleIncludedChatIds,
             )
         }
         refreshRecentMedia()
@@ -1282,3 +1717,18 @@ class AetherViewModel : ViewModel() {
         }
     }
 }
+
+enum class TmdbFeature(val label: String) {
+    COVERS("Channel covers"),
+    THUMBS("Media thumbnails"),
+    TITLES("Media titles"),
+}
+
+fun MainUiState.showTmdbChannelCover(chatId: Long): Boolean =
+    tmdbChannelCovers && if (tmdbCoverOnlySelected) chatId in tmdbCoverIncludedChatIds else chatId !in tmdbCoverExcludedChatIds
+
+fun MainUiState.showTmdbMediaThumb(chatId: Long): Boolean =
+    tmdbMediaThumbnails && if (tmdbThumbOnlySelected) chatId in tmdbThumbIncludedChatIds else chatId !in tmdbThumbExcludedChatIds
+
+fun MainUiState.showTmdbEpisodeTitle(chatId: Long): Boolean =
+    tmdbEpisodeTitles && if (tmdbTitleOnlySelected) chatId in tmdbTitleIncludedChatIds else chatId !in tmdbTitleExcludedChatIds

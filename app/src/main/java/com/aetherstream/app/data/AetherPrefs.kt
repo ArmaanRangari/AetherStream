@@ -65,6 +65,69 @@ class AetherPrefs(context: Context) {
         get() = prefs.getBoolean("cc_enabled", false)
         set(value) = prefs.edit().putBoolean("cc_enabled", value).apply()
 
+    var libraryOrder: List<String>
+        get() = prefs.getString("library_order", "").orEmpty()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        set(value) = prefs.edit().putString("library_order", value.distinct().joinToString(",")).apply()
+
+    var tmdbChannelCovers: Boolean
+        get() = prefs.getBoolean("tmdb_channel_covers", true)
+        set(value) = prefs.edit().putBoolean("tmdb_channel_covers", value).apply()
+
+    var tmdbMediaThumbnails: Boolean
+        get() = prefs.getBoolean("tmdb_media_thumbnails", true)
+        set(value) = prefs.edit().putBoolean("tmdb_media_thumbnails", value).apply()
+
+    var tmdbEpisodeTitles: Boolean
+        get() = prefs.getBoolean("tmdb_episode_titles", true)
+        set(value) = prefs.edit().putBoolean("tmdb_episode_titles", value).apply()
+
+    private fun getChatIdSet(key: String, fallbackKey: String): Set<Long> {
+        val raw = if (prefs.contains(key)) prefs.getString(key, "") else prefs.getString(fallbackKey, "")
+        return raw.orEmpty().split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+    }
+
+    private fun getBoolWithFallback(key: String, fallbackKey: String): Boolean =
+        if (prefs.contains(key)) prefs.getBoolean(key, false) else prefs.getBoolean(fallbackKey, false)
+
+    var tmdbCoverOnlySelected: Boolean
+        get() = getBoolWithFallback("tmdb_cover_only_selected", "tmdb_only_selected_chats")
+        set(value) = prefs.edit().putBoolean("tmdb_cover_only_selected", value).apply()
+
+    var tmdbCoverExcludedChatIds: Set<Long>
+        get() = getChatIdSet("tmdb_cover_excluded_chats", "tmdb_excluded_chats")
+        set(value) = prefs.edit().putString("tmdb_cover_excluded_chats", value.joinToString(",")).apply()
+
+    var tmdbCoverIncludedChatIds: Set<Long>
+        get() = getChatIdSet("tmdb_cover_included_chats", "tmdb_included_chats")
+        set(value) = prefs.edit().putString("tmdb_cover_included_chats", value.joinToString(",")).apply()
+
+    var tmdbThumbOnlySelected: Boolean
+        get() = getBoolWithFallback("tmdb_thumb_only_selected", "tmdb_only_selected_chats")
+        set(value) = prefs.edit().putBoolean("tmdb_thumb_only_selected", value).apply()
+
+    var tmdbThumbExcludedChatIds: Set<Long>
+        get() = getChatIdSet("tmdb_thumb_excluded_chats", "tmdb_excluded_chats")
+        set(value) = prefs.edit().putString("tmdb_thumb_excluded_chats", value.joinToString(",")).apply()
+
+    var tmdbThumbIncludedChatIds: Set<Long>
+        get() = getChatIdSet("tmdb_thumb_included_chats", "tmdb_included_chats")
+        set(value) = prefs.edit().putString("tmdb_thumb_included_chats", value.joinToString(",")).apply()
+
+    var tmdbTitleOnlySelected: Boolean
+        get() = getBoolWithFallback("tmdb_title_only_selected", "tmdb_only_selected_chats")
+        set(value) = prefs.edit().putBoolean("tmdb_title_only_selected", value).apply()
+
+    var tmdbTitleExcludedChatIds: Set<Long>
+        get() = getChatIdSet("tmdb_title_excluded_chats", "tmdb_excluded_chats")
+        set(value) = prefs.edit().putString("tmdb_title_excluded_chats", value.joinToString(",")).apply()
+
+    var tmdbTitleIncludedChatIds: Set<Long>
+        get() = getChatIdSet("tmdb_title_included_chats", "tmdb_included_chats")
+        set(value) = prefs.edit().putString("tmdb_title_included_chats", value.joinToString(",")).apply()
+
     var pinCode: String
         get() = prefs.getString("pin_code", "").orEmpty()
         set(value) = prefs.edit().putString("pin_code", value.trim()).apply()

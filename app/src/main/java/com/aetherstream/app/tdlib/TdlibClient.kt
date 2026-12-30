@@ -231,7 +231,7 @@ class TdlibClient(private val context: Context) {
         if (existing != null && existing.local.isDownloadingCompleted && existing.local.path.isNotBlank()) {
             return existing.local.path
         }
-        val res = send(TdApi.DownloadFile(fileId, 32, 0L, 0L, true), 12_000L) as? TdApi.File
+        val res = send(TdApi.DownloadFile(fileId, 12, 0L, 0L, true), 12_000L) as? TdApi.File
         return res?.local?.path?.takeIf { it.isNotBlank() && File(it).exists() }
     }
 

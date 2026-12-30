@@ -329,6 +329,10 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
             MPVLib.setOptionString("network-timeout", "15")
         }
         MPVLib.setOptionString("cache", "yes")
+        if (!isConstrainedRam) {
+            MPVLib.setOptionString("cache-pause-wait", "1")
+            MPVLib.setOptionString("network-timeout", "20")
+        }
         MPVLib.setOptionString("keep-open", "no")
         MPVLib.setOptionString("loop-file", if (isLooping) "inf" else "no")
         MPVLib.setOptionString("sub-auto", "fuzzy")

@@ -51,6 +51,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.offset
@@ -161,6 +162,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.aetherstream.app.data.ChannelInfo
@@ -220,6 +224,7 @@ fun AetherRoot(vm: AetherViewModel) {
 
     val visibleOverlays = if (isTv) listOfNotNull(overlayStack.lastOrNull()) else overlayStack
     var lastSettingsSection by remember { mutableStateOf("Playback") }
+    AutoUpdatePrompt()
     LaunchedEffect(st.overlay) {
         if (st.overlay == OverlayScreen.None) lastSettingsSection = "Playback"
     }
@@ -939,7 +944,7 @@ private fun HomeScreen(
             if (featuredItem != null) {
                 LaunchedEffect(featuredItem.key, featuredItem.thumbFileId) { vm.ensureMediaCover(featuredItem) }
                 val featThumb = featuredItem.thumbFileId?.let { st.thumbsByFileId[it] }
-                val featTmdb = st.mediaCoversByKey[featuredItem.key]
+                val featTmdb = if (st.showTmdbMediaThumb(featuredItem.chatId)) st.mediaCoversByKey[featuredItem.key] else null
 
                 val tvCanvas = Color(0xFF060913)
                 Box(
@@ -1467,7 +1472,7 @@ private fun HomeScreen(
                                 }
                                 LaunchedEffect(item.key, item.thumbFileId) { vm.ensureMediaCover(item) }
                                 val thumb = item.thumbFileId?.let { st.thumbsByFileId[it] }
-                                val tmdbCover = st.mediaCoversByKey[item.key]
+                                val tmdbCover = if (st.showTmdbMediaThumb(item.chatId)) st.mediaCoversByKey[item.key] else null
                                 when {
                                     tmdbCover != null -> AsyncImage(
                                         model = tmdbCover,
@@ -1523,7 +1528,7 @@ private fun HomeScreen(
                                 )
                             }
                             Text(
-                                item.meta.displayTitle,
+                                resolveMediaTitle(st, item),
                                 color = Palette.Text,
                                 fontSize = 13.sp,
                                 maxLines = 2,
@@ -1610,7 +1615,7 @@ private fun HomeScreen(
                             ) {
                                 LaunchedEffect(item.key, item.thumbFileId) { vm.ensureMediaCover(item) }
                                 val thumb = item.thumbFileId?.let { st.thumbsByFileId[it] }
-                                val tmdbCover = st.mediaCoversByKey[item.key]
+                                val tmdbCover = if (st.showTmdbMediaThumb(item.chatId)) st.mediaCoversByKey[item.key] else null
                                 when {
                                     tmdbCover != null -> AsyncImage(
                                         model = tmdbCover,
@@ -1635,7 +1640,7 @@ private fun HomeScreen(
                                 }
                             }
                             Text(
-                                item.meta.displayTitle,
+                                resolveMediaTitle(st, item),
                                 color = Palette.Text,
                                 fontSize = 13.sp,
                                 maxLines = 2,
@@ -1683,7 +1688,7 @@ private fun HomeScreen(
                         ) {
                             LaunchedEffect(ch.chatId, ch.photoFileId) { vm.ensureChannelCover(ch) }
                             val photo = ch.photoFileId?.let { st.thumbsByFileId[it] }
-                            val tmdbCover = if (photo == null) st.channelCoversByChatId[ch.chatId]?.urlFor(st.channelCardDesign) else null
+                            val tmdbCover = if (photo == null && st.showTmdbChannelCover(ch.chatId)) st.channelCoversByChatId[ch.chatId]?.urlFor(st.channelCardDesign) else null
                             when {
                                 photo != null -> AsyncImage(
                                     model = File(photo),
@@ -1743,6 +1748,18 @@ private fun HomeScreen(
 
         // 3. Library carousel
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            var showReorderLibrary by remember { mutableStateOf(false) }
+            val dlRecords by com.aetherstream.app.AetherApp.instance.downloadManager.records.collectAsState()
+            val activeDl = dlRecords.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+            val doneDl = dlRecords.count { it.status == DownloadStatus.COMPLETED }
+            val dlSub = when {
+                activeDl > 0 -> "$activeDl downloading"
+                doneDl > 0 -> "$doneDl offline"
+                else -> "Offline videos"
+            }
+            val orderedLibrary = remember(visibleFolders, st.folderChatIds, st.libraryOrder, dlSub) {
+                buildOrderedLibraryEntries(visibleFolders, st.folderChatIds, st.libraryOrder, dlSub)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(rowHeaderPad),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1763,70 +1780,360 @@ private fun HomeScreen(
                         .padding(horizontal = if (isTv) 8.dp else 0.dp, vertical = if (isTv) 4.dp else 0.dp),
                 )
             }
-            val folderTints = listOf(
-                Palette.Purple,
-                Color(0xFF10B981),
-                Color(0xFFF59E0B),
-                Color(0xFFEC4899),
-                Color(0xFF06B6D4),
-            )
             LazyRow(
                 modifier = Modifier.fillMaxWidth().focusGroup(),
                 contentPadding = rowContentPad,
                 horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
             ) {
-                item {
+                items(orderedLibrary, key = { it.id }) { entry ->
                     LibraryTile(
-                        title = "Saved",
-                        icon = Icons.Rounded.Bookmark,
-                        tint = Palette.Accent,
-                        subtitle = "Saved Messages",
-                        focusRequester = if (isTv && lastOpenedHomeTarget == "lib_saved") restoreHomeFocus else null,
+                        title = entry.title,
+                        icon = entry.icon,
+                        tint = entry.tint,
+                        subtitle = entry.subtitle,
+                        focusRequester = if (isTv && lastOpenedHomeTarget == entry.focusKey) restoreHomeFocus else null,
+                        onLongClick = { showReorderLibrary = true },
                     ) {
-                        lastOpenedHomeTarget = "lib_saved"
-                        vm.openSavedMessages()
+                        lastOpenedHomeTarget = entry.focusKey
+                        when {
+                            entry.id == "saved" -> vm.openSavedMessages()
+                            entry.id == "downloads" -> vm.openOverlay(OverlayScreen.Downloads)
+                            entry.folder != null -> vm.openOverlay(OverlayScreen.FolderChannels(entry.folder))
+                        }
                     }
                 }
-                item {
-                    val dlRecords by com.aetherstream.app.AetherApp.instance.downloadManager.records.collectAsState()
-                    val activeDl = dlRecords.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
-                    val doneDl = dlRecords.count { it.status == DownloadStatus.COMPLETED }
-                    val dlSub = when {
-                        activeDl > 0 -> "$activeDl downloading"
-                        doneDl > 0 -> "$doneDl offline"
-                        else -> "Offline videos"
-                    }
-                    LibraryTile(
-                        title = "Downloads",
-                        icon = Icons.Rounded.Download,
-                        tint = Color(0xFF10B981),
-                        subtitle = dlSub,
-                        focusRequester = if (isTv && lastOpenedHomeTarget == "lib_downloads") restoreHomeFocus else null,
-                    ) {
-                        lastOpenedHomeTarget = "lib_downloads"
-                        vm.openOverlay(OverlayScreen.Downloads)
-                    }
-                }
-                itemsIndexed(visibleFolders, key = { _, f -> f.id }) { idx, folder ->
-                    val count = st.folderChatIds[folder.id]?.size ?: 0
-                    val sub = if (count > 0) "$count ${if (count == 1) "channel" else "channels"}" else "Collection"
-                    LibraryTile(
-                        title = folder.title,
-                        icon = Icons.Rounded.Folder,
-                        tint = folderTints[idx % folderTints.size],
-                        subtitle = sub,
-                        focusRequester = if (isTv && lastOpenedHomeTarget == "lib_folder:${folder.id}") restoreHomeFocus else null,
-                    ) {
-                        lastOpenedHomeTarget = "lib_folder:${folder.id}"
-                        vm.openOverlay(OverlayScreen.FolderChannels(folder))
-                    }
-                }
+            }
+            if (showReorderLibrary) {
+                ReorderLibraryDialog(
+                    entries = orderedLibrary,
+                    onMove = { from, to ->
+                        val ids = orderedLibrary.map { it.id }.toMutableList()
+                        val moved = ids.removeAt(from)
+                        ids.add(to, moved)
+                        vm.setLibraryOrder(ids)
+                    },
+                    onReset = { vm.resetLibraryOrder() },
+                    onDismiss = { showReorderLibrary = false },
+                )
             }
         }
         Spacer(Modifier.height(if (isTv) 48.dp else 104.dp))
     }
 }
 
+private fun extractMediaPartLabel(baseTitle: String, tag: String?, item: MediaItem): String? {
+    val cleanTag = tag?.trim()?.takeIf { it.isNotBlank() }
+    val isEpisode = cleanTag != null && Regex("""^S\d+E\d+$""", RegexOption.IGNORE_CASE).matches(cleanTag)
+    if (isEpisode) return null
+    val combined = "${item.meta.displayTitle} ${item.rawFileName}"
+    val num = Regex("""(?i)\b(?:part|pt)[\s._-]*0*(\d{1,3})\b""").find(combined)?.groupValues?.get(1) ?: return null
+    if (Regex("""(?i)\b(?:part|pt)[\s._-]*0*$num\b""").containsMatchIn(baseTitle)) return null
+    return "Part $num"
+}
+
+private fun formatMediaLine1(baseTitle: String, tag: String?, item: MediaItem): String {
+    val part = extractMediaPartLabel(baseTitle, tag, item)
+    return if (part != null) "$baseTitle \u00B7 $part" else baseTitle
+}
+
+private val musicChannelUiRegex = Regex("""(?i)\b(music|songs?|mv|audio|beats|lyrical|jukebox|ost)\b""")
+private val musicTitleUiRegex = Regex("""(?i)\b(video\s+song|official\s+(?:music\s+)?video|full\s+(?:video|song)|lyrical(?:\s+video)?|audio\s+song|music\s+video|\d+k\s+video|jukebox)\b""")
+private val musicLabelNoiseRegex = Regex("""(?i)^(sun\s*pictures|t[\s-]?series|sony\s*music(?:\s*(?:india|south))?|zee\s*music(?:\s*company)?|saregama(?:\s*music)?|yrf|yash\s*raj\s*films|tips(?:\s*official)?|dharma\s*productions|red\s*chillies|think\s*music(?:\s*india)?|aditya\s*music|lahari\s*music|junglee\s*music|speed\s*records|desi\s*music\s*factory|vevo|official\s*(?:video|music\s*video|audio)|full\s*(?:video|song)|lyrical\s*video|4k\s*video|8k\s*video|hd\s*video)$""")
+
+private fun cleanSongSegment(raw: String): String {
+    var s = raw
+        .replace(Regex("""(?i)\.(mp4|mkv|webm|mov|avi)$"""), "")
+        .replace(Regex("""(?i)[\(\[]\s*(?:official\s*(?:music\s*)?video|video\s*song|full\s*(?:video|song)|lyrical(?:\s*video)?|audio|hd|4k|8k|uhd|1080p|720p)[^\)\]]*[\)\]]"""), "")
+        .replace(Regex("""(?i)(?:\s*[-–—:]\s*|\s+)(?:official\s*(?:music\s*)?video|full\s*video\s*song|video\s*song|full\s*video|lyrical\s*video|lyrical|music\s*video|audio\s*song|\d+k\s*(?:ultra\s*hd\s*)?video|4k\s*uhd|1080p|2160p).*$"""), "")
+        .replace(Regex("""\s+"""), " ")
+        .trim(' ', '-', '–', '—', ':', '|', '.', ',')
+    return s
+}
+
+private fun parseMusicVideoMeta(item: MediaItem, channelTitle: String = ""): Pair<String, String>? {
+    val raw = item.meta.displayTitle.trim()
+    if (raw.isBlank()) return null
+    val looksMusic = musicChannelUiRegex.containsMatchIn(channelTitle) || musicTitleUiRegex.containsMatchIn(raw)
+    if (!looksMusic) return null
+
+    if (raw.contains('|')) {
+        val parts = raw.split('|').map { it.trim() }.filter { it.isNotBlank() }
+        if (parts.isNotEmpty()) {
+            val song = cleanSongSegment(parts.first()).ifBlank { parts.first() }
+            val meta = parts.drop(1)
+                .map { it.trim(' ', '-', '–', '—', '.', ',') }
+                .filter { seg ->
+                    seg.isNotBlank() &&
+                        !musicLabelNoiseRegex.matches(seg) &&
+                        !Regex("""(?i)^(official|video\s*song|full\s*video|\d+k\s*video)$""").matches(seg)
+                }
+                .distinct()
+                .joinToString(" \u00B7 ")
+            return song to meta
+        }
+    }
+
+    val dashParts = Regex("""\s+[-–—]\s+""").split(raw, 2)
+    if (dashParts.size == 2) {
+        val left = cleanSongSegment(dashParts[0])
+        val right = cleanSongSegment(dashParts[1])
+        if (left.isNotBlank() && right.isNotBlank()) {
+            return left to right
+        }
+    }
+
+    val cleaned = cleanSongSegment(raw)
+    return if (cleaned.isNotBlank() && cleaned != raw) cleaned to "" else null
+}
+
+private fun resolveMediaTitle(st: MainUiState, item: MediaItem): String {
+    if (!st.showTmdbEpisodeTitle(item.chatId)) return item.meta.displayTitle
+    val raw = st.episodeTitlesByKey[item.key]
+    if (raw != null) {
+        val tag = raw.substringBefore('\t').takeIf { it.isNotBlank() }
+        val title = raw.substringAfter('\t', "").trim()
+        if (title.isNotBlank()) return formatMediaLine1(title, tag, item)
+    }
+    val chTitle = st.channels.firstOrNull { it.chatId == item.chatId }?.title.orEmpty()
+    return parseMusicVideoMeta(item, chTitle)?.first ?: item.meta.displayTitle
+}
+
+private fun formatMediaMetaSubtitle(tag: String?, item: MediaItem, channelTitle: String = ""): String {
+    val itemText = "${item.meta.displayTitle} ${item.rawFileName} ${item.caption}"
+    val cleanTag = tag?.trim()?.takeIf { it.isNotBlank() }
+
+    fun findRes(text: String): String? {
+        val m = Regex("""(?i)\b(2160p|4k|uhd|1080p|720p|480p|360p)\b""").find(text)?.groupValues?.get(1)
+        return when (m?.lowercase()) {
+            "2160p", "4k", "uhd" -> "4K"
+            null -> null
+            else -> m.lowercase()
+        }
+    }
+
+    fun findSource(text: String): String? = when {
+        Regex("""(?i)\bremux\b""").containsMatchIn(text) -> "REMUX"
+        Regex("""(?i)\bweb[\s._-]?dl\b""").containsMatchIn(text) -> "WEB-DL"
+        Regex("""(?i)\bweb[\s._-]?rip\b""").containsMatchIn(text) -> "WEBRip"
+        Regex("""(?i)\b(blu[\s._-]?ray|bdrip|brrip)\b""").containsMatchIn(text) -> "BluRay"
+        Regex("""(?i)\bhdrip\b""").containsMatchIn(text) -> "HDRip"
+        Regex("""(?i)\bdvdrip\b""").containsMatchIn(text) -> "DVDRip"
+        Regex("""(?i)\bhdtv\b""").containsMatchIn(text) -> "HDTV"
+        Regex("""(?i)\b(?:v\d+[\s._-]?)?(telesync|hd[\s._-]?ts)\b""").containsMatchIn(text) -> "Telesync"
+        Regex("""(?i)\b(hd[\s._-]?tc|telecine)\b""").containsMatchIn(text) -> "HDTC"
+        Regex("""(?i)\b(hdcam|camrip)\b""").containsMatchIn(text) -> "HDCAM"
+        Regex("""(?i)\bpre[\s._-]?dvd\b""").containsMatchIn(text) -> "PreDVD"
+        Regex("""(?i)\bs[\s._-]?print\b""").containsMatchIn(text) -> "S-Print"
+        else -> null
+    }
+
+    val resLabel = findRes(itemText) ?: findRes(channelTitle)
+    val sourceLabel = findSource(itemText) ?: findSource(channelTitle)
+
+    val sizeLabel = when {
+        item.sizeBytes >= 1_073_741_824L -> "%.1f GB".format(item.sizeBytes / 1_073_741_824.0)
+        item.sizeBytes >= 1_048_576L -> "%d MB".format(item.sizeBytes / 1_048_576L)
+        else -> null
+    }
+
+    return listOfNotNull(cleanTag, resLabel, sourceLabel, sizeLabel).joinToString(" \u00B7 ")
+}
+
+private data class LibraryEntry(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val focusKey: String,
+    val folder: TelegramFolder? = null,
+)
+
+private fun buildOrderedLibraryEntries(
+    folders: List<TelegramFolder>,
+    folderChatIds: Map<Int, List<Long>>,
+    savedOrder: List<String>,
+    downloadsSubtitle: String,
+): List<LibraryEntry> {
+    val folderTints = listOf(
+        Palette.Purple,
+        Color(0xFF10B981),
+        Color(0xFFF59E0B),
+        Color(0xFFEC4899),
+        Color(0xFF06B6D4),
+    )
+    val base = buildList {
+        add(
+            LibraryEntry(
+                id = "saved",
+                title = "Saved",
+                subtitle = "Saved Messages",
+                icon = Icons.Rounded.Bookmark,
+                tint = Palette.Accent,
+                focusKey = "lib_saved",
+            )
+        )
+        add(
+            LibraryEntry(
+                id = "downloads",
+                title = "Downloads",
+                subtitle = downloadsSubtitle,
+                icon = Icons.Rounded.Download,
+                tint = Color(0xFF10B981),
+                focusKey = "lib_downloads",
+            )
+        )
+        folders.forEachIndexed { idx, folder ->
+            val count = folderChatIds[folder.id]?.size ?: 0
+            val sub = if (count > 0) "$count ${if (count == 1) "channel" else "channels"}" else "Collection"
+            add(
+                LibraryEntry(
+                    id = "folder:${folder.id}",
+                    title = folder.title,
+                    subtitle = sub,
+                    icon = Icons.Rounded.Folder,
+                    tint = folderTints[idx % folderTints.size],
+                    focusKey = "lib_folder:${folder.id}",
+                    folder = folder,
+                )
+            )
+        }
+    }
+    if (savedOrder.isEmpty()) return base
+    val rank = savedOrder.withIndex().associate { it.value to it.index }
+    return base.sortedWith(compareBy { rank[it.id] ?: Int.MAX_VALUE })
+}
+
+@Composable
+private fun ReorderLibraryDialog(
+    entries: List<LibraryEntry>,
+    onMove: (from: Int, to: Int) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xFF0E1422))
+                .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(20.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Reorder Library",
+                    color = Palette.Text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "Reset",
+                    color = Palette.Muted,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .tvFocusRing(RoundedCornerShape(8.dp), 1.04f)
+                        .clickable { onReset() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(entries, key = { _, e -> e.id }) { idx, entry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF141C2F))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(entry.tint.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                entry.icon,
+                                contentDescription = null,
+                                tint = entry.tint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                entry.title,
+                                color = Palette.Text,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                entry.subtitle,
+                                color = Palette.Muted,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { if (idx > 0) onMove(idx, idx - 1) },
+                            enabled = idx > 0,
+                            modifier = Modifier.size(34.dp).tvFocusRing(CircleShape, 1.06f),
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Move up",
+                                tint = if (idx > 0) Palette.Text else Palette.Muted.copy(alpha = 0.3f),
+                            )
+                        }
+                        IconButton(
+                            onClick = { if (idx < entries.lastIndex) onMove(idx, idx + 1) },
+                            enabled = idx < entries.lastIndex,
+                            modifier = Modifier.size(34.dp).tvFocusRing(CircleShape, 1.06f),
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Move down",
+                                tint = if (idx < entries.lastIndex) Palette.Text else Palette.Muted.copy(alpha = 0.3f),
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    "Done",
+                    color = Palette.Accent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .tvFocusRing(RoundedCornerShape(10.dp), 1.04f)
+                        .clickable { onDismiss() }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryTile(
     title: String,
@@ -1834,6 +2141,7 @@ private fun LibraryTile(
     tint: Color,
     subtitle: String? = null,
     focusRequester: FocusRequester? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -1862,7 +2170,7 @@ private fun LibraryTile(
                 shape = shape,
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         // Subtle tilted watermark icon in bottom-right for depth
         Icon(
@@ -2015,7 +2323,7 @@ private fun MandatoryChannelSetupScreen(isTv: Boolean, st: MainUiState, vm: Aeth
                         ) {
                             LaunchedEffect(ch.chatId, ch.photoFileId) { vm.ensureChannelCover(ch) }
                             val photo = ch.photoFileId?.let { st.thumbsByFileId[it] }
-                            val tmdbCover = if (photo == null) st.channelCoversByChatId[ch.chatId]?.urlFor(com.aetherstream.app.data.CardDesign.SQUARE) else null
+                            val tmdbCover = if (photo == null && st.showTmdbChannelCover(ch.chatId)) st.channelCoversByChatId[ch.chatId]?.urlFor(com.aetherstream.app.data.CardDesign.SQUARE) else null
                             when {
                                 photo != null -> AsyncImage(File(photo), contentDescription = ch.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 tmdbCover != null -> AsyncImage(tmdbCover, contentDescription = ch.title, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
@@ -2127,7 +2435,7 @@ private fun MyChannelsPickerScreen(isTv: Boolean, st: MainUiState, vm: AetherVie
                     Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))) {
                         LaunchedEffect(ch.chatId, ch.photoFileId) { vm.ensureChannelCover(ch) }
                         val photo = ch.photoFileId?.let { st.thumbsByFileId[it] }
-                        val tmdbCover = if (photo == null) st.channelCoversByChatId[ch.chatId]?.urlFor(com.aetherstream.app.data.CardDesign.SQUARE) else null
+                        val tmdbCover = if (photo == null && st.showTmdbChannelCover(ch.chatId)) st.channelCoversByChatId[ch.chatId]?.urlFor(com.aetherstream.app.data.CardDesign.SQUARE) else null
                         when {
                             photo != null -> AsyncImage(File(photo), contentDescription = ch.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             tmdbCover != null -> AsyncImage(tmdbCover, contentDescription = ch.title, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
@@ -2401,7 +2709,7 @@ private fun ChannelDetailScreen(
                                 vm.ensureFileDownloaded(channel.photoFileId)
                             }
                             val thumb = item.thumbFileId?.let { st.thumbsByFileId[it] }
-                            val tmdbCover = st.mediaCoversByKey[item.key]
+                            val tmdbCover = if (st.showTmdbMediaThumb(item.chatId)) st.mediaCoversByKey[item.key] else null
                             val chPhoto = if (vm.isDedicatedMediaChannel(channel.title)) {
                                 channel.photoFileId?.let { st.thumbsByFileId[it] }
                             } else {
@@ -2438,7 +2746,69 @@ private fun ChannelDetailScreen(
                                 )
                             }
                         }
-                        Text(item.meta.displayTitle, color = Palette.Text, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val tmdbRaw = if (st.showTmdbEpisodeTitle(item.chatId)) st.episodeTitlesByKey[item.key] else null
+                        val tmdbTag = tmdbRaw?.substringBefore('\t')?.takeIf { it.isNotBlank() }
+                        val tmdbTitle = tmdbRaw?.substringAfter('\t', "")?.trim()?.takeIf { it.isNotBlank() }
+                        if (tmdbTitle != null) {
+                            val line1 = remember(tmdbTitle, tmdbTag, item.meta.displayTitle, item.rawFileName) {
+                                formatMediaLine1(tmdbTitle, tmdbTag, item)
+                            }
+                            val metaSub = remember(tmdbTag, item.meta.displayTitle, item.rawFileName, item.caption, item.sizeBytes, channel.title) {
+                                formatMediaMetaSubtitle(tmdbTag, item, channel.title)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = line1,
+                                    color = Palette.Text,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (metaSub.isNotBlank()) {
+                                    Text(
+                                        text = metaSub,
+                                        color = Palette.Muted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else {
+                            val musicMeta = remember(item.key, item.meta.displayTitle, channel.title, st.tmdbEpisodeTitles, st.tmdbTitleOnlySelected, st.tmdbTitleIncludedChatIds, st.tmdbTitleExcludedChatIds) {
+                                if (st.showTmdbEpisodeTitle(item.chatId)) parseMusicVideoMeta(item, channel.title) else null
+                            }
+                            if (musicMeta != null) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = musicMeta.first,
+                                        color = Palette.Text,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (musicMeta.second.isNotBlank()) {
+                                        Text(
+                                            text = musicMeta.second,
+                                            color = Palette.Muted,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(
+                                                    iterations = Int.MAX_VALUE,
+                                                    velocity = 36.dp,
+                                                ),
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(item.meta.displayTitle, color = Palette.Text, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
                 if (st.isLoadingMoreChannelMedia) {
@@ -2455,6 +2825,22 @@ private fun ChannelDetailScreen(
 
 @Composable
 private fun LibraryGridScreen(st: MainUiState, vm: AetherViewModel, onBack: () -> Unit) {
+    var showReorderLibrary by remember { mutableStateOf(false) }
+    val visibleFolders = remember(st.folders, st.hiddenFolderIds) {
+        st.folders.filter { it.id !in st.hiddenFolderIds }
+    }
+    val dlRecords by com.aetherstream.app.AetherApp.instance.downloadManager.records.collectAsState()
+    val doneDl = dlRecords.count { it.status == DownloadStatus.COMPLETED }
+    val activeDl = dlRecords.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+    val dlSub = when {
+        activeDl > 0 -> "$activeDl downloading"
+        doneDl > 0 -> "$doneDl offline"
+        else -> "Offline videos"
+    }
+    val orderedLibrary = remember(visibleFolders, st.folderChatIds, st.libraryOrder, dlSub) {
+        buildOrderedLibraryEntries(visibleFolders, st.folderChatIds, st.libraryOrder, dlSub)
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(Palette.Bg).statusBarsPadding().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
@@ -2476,29 +2862,38 @@ private fun LibraryGridScreen(st: MainUiState, vm: AetherViewModel, onBack: () -
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize().focusGroup(),
         ) {
-            item {
-                Box(modifier = Modifier.fillMaxWidth().focusRequester(firstLibraryFocus), propagateMinConstraints = true) {
-                    LibraryTile("Saved", Icons.Rounded.Bookmark, Palette.Accent) { vm.openSavedMessages() }
+            items(orderedLibrary.size, key = { orderedLibrary[it].id }) { idx ->
+                val entry = orderedLibrary[idx]
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (idx == 0) Modifier.focusRequester(firstLibraryFocus) else Modifier),
+                    propagateMinConstraints = true,
+                ) {
+                    LibraryTile(entry.title, entry.icon, entry.tint, subtitle = entry.subtitle, onLongClick = { showReorderLibrary = true }) {
+                        when {
+                            entry.id == "saved" -> vm.openSavedMessages()
+                            entry.id == "downloads" -> vm.openOverlay(OverlayScreen.Downloads)
+                            entry.folder != null -> vm.openOverlay(OverlayScreen.FolderChannels(entry.folder))
+                        }
+                    }
                 }
-            }
-            /* libraryGridDownloadsTile */
-            item {
-                val dlRecords by com.aetherstream.app.AetherApp.instance.downloadManager.records.collectAsState()
-                val doneDl = dlRecords.count { it.status == DownloadStatus.COMPLETED }
-                val activeDl = dlRecords.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
-                val dlSub = when {
-                    activeDl > 0 -> "$activeDl downloading"
-                    doneDl > 0 -> "$doneDl offline"
-                    else -> "Offline videos"
-                }
-                LibraryTile("Downloads", Icons.Rounded.Download, Color(0xFF10B981), subtitle = dlSub) {
-                    vm.openOverlay(OverlayScreen.Downloads)
-                }
-            }
-            items(st.folders, key = { it.id }) { f ->
-                LibraryTile(f.title, Icons.Rounded.Folder, Palette.Purple) { vm.openOverlay(OverlayScreen.FolderChannels(f)) }
             }
         }
+    }
+
+    if (showReorderLibrary) {
+        ReorderLibraryDialog(
+            entries = orderedLibrary,
+            onMove = { from, to ->
+                val ids = orderedLibrary.map { it.id }.toMutableList()
+                val moved = ids.removeAt(from)
+                ids.add(to, moved)
+                vm.setLibraryOrder(ids)
+            },
+            onReset = { vm.resetLibraryOrder() },
+            onDismiss = { showReorderLibrary = false },
+        )
     }
 }
 
@@ -2629,7 +3024,7 @@ private fun FolderChannelsScreen(isTv: Boolean, folder: TelegramFolder, st: Main
                         Box(modifier = Modifier.fillMaxWidth().aspectRatio(st.channelCardDesign.ratio).clip(RoundedCornerShape(16.dp))) {
                             LaunchedEffect(ch.chatId, ch.photoFileId) { vm.ensureChannelCover(ch) }
                             val photo = ch.photoFileId?.let { st.thumbsByFileId[it] }
-                            val tmdbCover = if (photo == null) st.channelCoversByChatId[ch.chatId]?.urlFor(st.channelCardDesign) else null
+                            val tmdbCover = if (photo == null && st.showTmdbChannelCover(ch.chatId)) st.channelCoversByChatId[ch.chatId]?.urlFor(st.channelCardDesign) else null
                             when {
                                 photo != null -> AsyncImage(File(photo), contentDescription = ch.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 tmdbCover != null -> AsyncImage(tmdbCover, contentDescription = ch.title, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
@@ -2899,7 +3294,7 @@ private fun SearchTabScreen(isTv: Boolean, st: MainUiState, vm: AetherViewModel,
                                     ) {
                                         LaunchedEffect(ch.chatId, ch.photoFileId) { vm.ensureChannelCover(ch) }
                                         val photo = ch.photoFileId?.let { st.thumbsByFileId[it] }
-                                        val tmdbCover = if (photo == null) st.channelCoversByChatId[ch.chatId]?.urlFor(com.aetherstream.app.data.CardDesign.SQUARE) else null
+                                        val tmdbCover = if (photo == null && st.showTmdbChannelCover(ch.chatId)) st.channelCoversByChatId[ch.chatId]?.urlFor(com.aetherstream.app.data.CardDesign.SQUARE) else null
                                         when {
                                             photo != null -> AsyncImage(
                                                 model = File(photo),
@@ -2991,7 +3386,7 @@ private fun SearchTabScreen(isTv: Boolean, st: MainUiState, vm: AetherViewModel,
                                     ) {
                                         LaunchedEffect(item.key, item.thumbFileId) { vm.ensureMediaCover(item) }
                                         val thumb = item.thumbFileId?.let { st.thumbsByFileId[it] }
-                                        val tmdbCover = st.mediaCoversByKey[item.key]
+                                        val tmdbCover = if (st.showTmdbMediaThumb(item.chatId)) st.mediaCoversByKey[item.key] else null
                                         when {
                                             tmdbCover != null -> AsyncImage(
                                                 model = tmdbCover,
@@ -3057,7 +3452,7 @@ private fun SearchTabScreen(isTv: Boolean, st: MainUiState, vm: AetherViewModel,
                                         verticalArrangement = Arrangement.spacedBy(if (isTv) 4.dp else 6.dp),
                                     ) {
                                         Text(
-                                            item.meta.displayTitle,
+                                            resolveMediaTitle(st, item),
                                             color = Palette.Text,
                                             fontSize = if (isTv) 12.5.sp else 14.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -3862,7 +4257,7 @@ private fun DownloadsScreen(
                                         .background(Palette.Card),
                                 ) {
                                     val thumb = rec.thumbFileId?.let { st.thumbsByFileId[it] }
-                                    val cover = st.mediaCoversByKey[rec.key]
+                                    val cover = if (rec.key.substringBefore('_').toLongOrNull()?.let { st.showTmdbMediaThumb(it) } ?: st.tmdbMediaThumbnails) st.mediaCoversByKey[rec.key] else null
                                     when {
                                         cover != null -> AsyncImage(cover, contentDescription = rec.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                         thumb != null -> AsyncImage(File(thumb), contentDescription = rec.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -3970,6 +4365,9 @@ private fun ChannelPfpStudioDialog(
     var query by remember(channel.chatId) { mutableStateOf(vm.cleanChannelTitleForSearch(channel.title)) }
     var results by remember { mutableStateOf<List<com.aetherstream.app.tmdb.TmdbTitle>>(emptyList()) }
     var selected by remember { mutableStateOf<com.aetherstream.app.tmdb.TmdbTitle?>(null) }
+    var posterOptions by remember { mutableStateOf<List<com.aetherstream.app.tmdb.TmdbPosterOption>>(emptyList()) }
+    var selectedPosterPath by remember { mutableStateOf<String?>(null) }
+    var isLoadingPosters by remember { mutableStateOf(false) }
     var edgeStyle by remember { mutableStateOf(PfpEdgeStyle.FEATHERED) }
     var rawPoster by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var previewBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -3977,6 +4375,9 @@ private fun ChannelPfpStudioDialog(
     var isRendering by remember { mutableStateOf(false) }
     var isUploading by remember { mutableStateOf(false) }
     var statusError by remember { mutableStateOf<String?>(null) }
+    val detectedSeason = remember(channel.title, query) {
+        vm.extractSeasonNumber(query) ?: vm.extractSeasonNumber(channel.title)
+    }
 
     fun runSearch() {
         val q = query.trim()
@@ -3987,15 +4388,36 @@ private fun ChannelPfpStudioDialog(
             val list = vm.searchTmdbPostersForChannel(q)
             results = list
             selected = list.firstOrNull()
-            if (list.isEmpty()) statusError = "No TMDB posters found for \"$q\""
+            if (list.isEmpty()) {
+                posterOptions = emptyList()
+                selectedPosterPath = null
+                statusError = "No TMDB posters found for \"$q\""
+            }
             isSearching = false
         }
     }
 
     LaunchedEffect(channel.chatId) { runSearch() }
 
-    LaunchedEffect(selected?.posterPath) {
-        val path = selected?.posterPath
+    LaunchedEffect(selected?.id, selected?.mediaType) {
+        val item = selected
+        if (item == null) {
+            posterOptions = emptyList()
+            selectedPosterPath = null
+            return@LaunchedEffect
+        }
+        selectedPosterPath = item.posterPath
+        posterOptions = emptyList()
+        isLoadingPosters = true
+        val opts = vm.getTmdbPosterOptions(item)
+        posterOptions = opts
+        val seasonMatch = detectedSeason?.let { sn -> opts.firstOrNull { it.seasonNumber == sn } }
+        selectedPosterPath = seasonMatch?.posterPath ?: opts.firstOrNull()?.posterPath ?: item.posterPath
+        isLoadingPosters = false
+    }
+
+    LaunchedEffect(selectedPosterPath) {
+        val path = selectedPosterPath
         if (path.isNullOrBlank()) {
             rawPoster = null
             previewBmp = null
@@ -4119,6 +4541,63 @@ private fun ChannelPfpStudioDialog(
                             )
                         }
                     }
+                }
+
+                // Season & Alternate covers for selected title
+                if (posterOptions.size > 1) {
+                    Text(
+                        if (selected?.isTv == true) "Seasons & Covers" else "Alternate Covers",
+                        color = Palette.Muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(posterOptions, key = { it.posterPath }) { opt ->
+                            val isSel = selectedPosterPath == opt.posterPath
+                            Box(
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .then(if (isTv) Modifier.tvFocusRing(RoundedCornerShape(10.dp), 1.05f) else Modifier)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(
+                                        width = if (isSel) 2.dp else 0.dp,
+                                        color = if (isSel) Palette.PillWhite else Color.Transparent,
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable { selectedPosterPath = opt.posterPath },
+                            ) {
+                                AsyncImage(
+                                    model = "https://image.tmdb.org/t/p/w185${opt.posterPath}",
+                                    contentDescription = opt.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .padding(vertical = 2.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        opt.label,
+                                        color = Color.White,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (isLoadingPosters) {
+                    Text("Loading season covers...", color = Palette.Muted, fontSize = 11.sp)
                 }
 
                 // Poster picker strip
