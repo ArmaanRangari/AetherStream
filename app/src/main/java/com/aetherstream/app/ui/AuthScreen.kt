@@ -66,7 +66,7 @@ fun AuthScreen(isTv: Boolean, authState: TgAuthState, vm: AetherViewModel) {
 
     LaunchedEffect(isTv, authState, preferPhoneOnTv) {
         if (authState is TgAuthState.Idle) {
-            vm.startSession(BuildConfig.TG_API_ID.toString(), BuildConfig.TG_API_HASH)
+            vm.startSession(com.aetherstream.app.security.TgCreds.apiId().toString(), com.aetherstream.app.security.TgCreds.apiHash())
         } else if (isTv && !preferPhoneOnTv && authState is TgAuthState.WaitPhone) {
             vm.requestQr()
         }
@@ -195,7 +195,7 @@ fun AuthScreen(isTv: Boolean, authState: TgAuthState, vm: AetherViewModel) {
                     is TgAuthState.Error -> {
                         Text(authState.message, color = Palette.Danger, fontSize = 13.sp, textAlign = TextAlign.Center)
                         Button(
-                            onClick = { vm.startSession(BuildConfig.TG_API_ID.toString(), BuildConfig.TG_API_HASH) },
+                            onClick = { vm.startSession(com.aetherstream.app.security.TgCreds.apiId().toString(), com.aetherstream.app.security.TgCreds.apiHash()) },
                             colors = ButtonDefaults.buttonColors(containerColor = Palette.PillWhite),
                             shape = RoundedCornerShape(24.dp),
                             modifier = Modifier

@@ -1,3 +1,4 @@
+import java.security.SecureRandom
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -30,8 +31,18 @@ android {
         val tgApiHash = secretProp("TG_API_HASH", "")
         val tmdbApiKey = secretProp("TMDB_API_KEY", "")
 
-        buildConfigField("int", "TG_API_ID", tgApiId.toString())
-        buildConfigField("String", "TG_API_HASH", "\"$tgApiHash\"")
+        val rng = SecureRandom()
+        val idMask = rng.nextInt()
+        val encId = tgApiId xor idMask
+        val hashBytes = tgApiHash.toByteArray(Charsets.UTF_8)
+        val hashMask = ByteArray(hashBytes.size).also { rng.nextBytes(it) }
+        val maskInts = IntArray(hashMask.size) { i -> hashMask[i].toInt() and 0xFF }
+        val encHash = IntArray(hashBytes.size) { i -> (hashBytes[i].toInt() xor hashMask[i].toInt()) and 0xFF }
+
+        buildConfigField("int", "TG_A", idMask.toString())
+        buildConfigField("int", "TG_B", encId.toString())
+        buildConfigField("int[]", "TG_C", "new int[]{${maskInts.joinToString(",")}}")
+        buildConfigField("int[]", "TG_D", "new int[]{${encHash.joinToString(",")}}")
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
     }
 

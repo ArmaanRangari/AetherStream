@@ -57,7 +57,7 @@ class AetherApp : Application(), SingletonImageLoader.Factory {
         if (BuildConfig.TMDB_API_KEY.isNotBlank()) {
             prefs.tmdbApiKey = BuildConfig.TMDB_API_KEY
         }
-        tdlib.start(BuildConfig.TG_API_ID, BuildConfig.TG_API_HASH)
+        tdlib.start(com.aetherstream.app.security.TgCreds.apiId(), com.aetherstream.app.security.TgCreds.apiHash())
     }
 
     companion object {
