@@ -1,0 +1,9 @@
+# Copy to local.properties and fill in your credentials (never commit local.properties).
+# sdk.dir=/path/to/Android/Sdk
+TG_API_ID=0
+TG_API_HASH=your_telegram_api_hash_here
+TMDB_API_KEY=your_tmdb_api_key_here
+# RELEASE_STORE_FILE=keystore/release.jks
+# RELEASE_STORE_PASSWORD=
+# RELEASE_KEY_ALIAS=
+# RELEASE_KEY_PASSWORD=

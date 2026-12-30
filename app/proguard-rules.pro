@@ -1,0 +1,12 @@
+-keep class org.drinkless.tdlib.** { *; }
+-keep class is.xyz.mpv.** { *; }
+-dontwarn org.drinkless.tdlib.**
+-dontwarn is.xyz.mpv.**
+-keep class fi.iki.elonen.** { *; }
+-dontwarn fi.iki.elonen.**
+-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
+-keep,includedescriptorclasses class com.aetherstream.app.data.** { *; }
+-keep,includedescriptorclasses class com.aetherstream.app.tmdb.** { *; }
+-keepclassmembers class * { @kotlinx.serialization.SerialName <fields>; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
