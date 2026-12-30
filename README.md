@@ -9,23 +9,6 @@ A local-first **Telegram Media Streaming Client** for **Android** and **Android 
 - **TMDB Discover & Channel Art:** Browse Trending/Popular/Top Rated titles, search across Telegram channels, and generate 1:1 channel covers.
 - **Privacy & Backup:** PIN-locked screens/channels/folders and encrypted settings backup/restore.
 
-## Build from Source
-1. Clone this repository and open it in Android Studio (JDK 17, Android SDK 37).
-2. Copy `local.properties.example` to `local.properties` and add your own keys:
-```properties
-TG_API_ID=12345678
-TG_API_HASH=your_telegram_api_hash
-TMDB_API_KEY=your_tmdb_api_key
-```
-*(Get Telegram keys at [my.telegram.org](https://my.telegram.org) and a TMDB key at [themoviedb.org](https://www.themoviedb.org/settings/api).)*
-
-3. Build:
-```bash
-./gradlew :app:assembleDebug
-# or
-./gradlew :app:assembleRelease
-```
-
 ## AI Disclosure
 This project was built with AI assistance (code generation, architecture, UI/UX optimization, and debugging), directed and tested by Armaan.
 
