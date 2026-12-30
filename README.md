@@ -18,6 +18,7 @@ TG_API_HASH=your_telegram_api_hash
 TMDB_API_KEY=your_tmdb_api_key
 ```
 *(Get Telegram keys at [my.telegram.org](https://my.telegram.org) and a TMDB key at [themoviedb.org](https://www.themoviedb.org/settings/api).)*
+
 3. Build:
 ```bash
 ./gradlew :app:assembleDebug
