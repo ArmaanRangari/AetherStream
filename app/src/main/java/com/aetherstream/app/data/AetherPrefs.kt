@@ -33,18 +33,6 @@ class AetherPrefs(context: Context) {
         get() = prefs.getString("tmdb_api_key", "").orEmpty().ifBlank { BuildConfig.TMDB_API_KEY.trim() }
         set(value) = prefs.edit().putString("tmdb_api_key", value.trim()).apply()
 
-    var movieTemplate: String
-        get() = prefs.getString("tpl_movie", "T Y").orEmpty().ifBlank { "T Y" }
-        set(value) = prefs.edit().putString("tpl_movie", value.trim().ifBlank { "T Y" }).apply()
-
-    var showTemplate: String
-        get() = prefs.getString("tpl_show", "T Y").orEmpty().ifBlank { "T Y" }
-        set(value) = prefs.edit().putString("tpl_show", value.trim().ifBlank { "T Y" }).apply()
-
-    var episodeTemplate: String
-        get() = prefs.getString("tpl_episode", "S E").orEmpty().ifBlank { "S E" }
-        set(value) = prefs.edit().putString("tpl_episode", value.trim().ifBlank { "S E" }).apply()
-
     var mediaCardDesign: CardDesign
         get() = CardDesign.entries.firstOrNull { it.name == prefs.getString("card_media", CardDesign.WIDE.name) } ?: CardDesign.WIDE
         set(value) = prefs.edit().putString("card_media", value.name).apply()
@@ -167,6 +155,14 @@ class AetherPrefs(context: Context) {
         get() = prefs.getBoolean("auto_play_next", false)
         set(value) = prefs.edit().putBoolean("auto_play_next", value).apply()
 
+    var seamlessNext: Boolean
+        get() = prefs.getBoolean("seamless_next", false)
+        set(value) = prefs.edit().putBoolean("seamless_next", value).apply()
+
+    var showSkipButtons: Boolean
+        get() = prefs.getBoolean("show_skip_buttons", true)
+        set(value) = prefs.edit().putBoolean("show_skip_buttons", value).apply()
+
     var rememberLoop: Boolean
         get() = prefs.getBoolean("remember_loop", false)
         set(value) = prefs.edit().putBoolean("remember_loop", value).apply()
@@ -182,6 +178,10 @@ class AetherPrefs(context: Context) {
     var swipeVolume: Boolean
         get() = prefs.getBoolean("gesture_vol", false)
         set(value) = prefs.edit().putBoolean("gesture_vol", value).apply()
+
+    var holdForSpeed: Boolean
+        get() = prefs.getBoolean("gesture_hold_speed", true)
+        set(value) = prefs.edit().putBoolean("gesture_hold_speed", value).apply()
 
     var doubleBackToExit: Boolean
         get() = prefs.getBoolean("double_back_exit", false)
@@ -266,9 +266,6 @@ class AetherPrefs(context: Context) {
         val data = AetherBackupData(
             version = 1,
             exportedAtMs = System.currentTimeMillis(),
-            movieTemplate = movieTemplate,
-            showTemplate = showTemplate,
-            episodeTemplate = episodeTemplate,
             mediaCardDesign = mediaCardDesign.name,
             channelCardDesign = channelCardDesign.name,
             showSeeAllCards = showSeeAllCards,
@@ -282,10 +279,13 @@ class AetherPrefs(context: Context) {
             hiddenFolderIds = getHiddenFolderIds().toList(),
             hwDecode = hwDecode,
             autoPlayNext = autoPlayNext,
+            seamlessNext = seamlessNext,
+            showSkipButtons = showSkipButtons,
             rememberLoop = rememberLoop,
             doubleTapSeek = doubleTapSeek,
             swipeBrightness = swipeBrightness,
             swipeVolume = swipeVolume,
+            holdForSpeed = holdForSpeed,
             doubleBackToExit = doubleBackToExit,
             subTextSizeSp = subTextSizeSp,
             subFontFamily = subFontFamily,
@@ -342,9 +342,6 @@ class AetherPrefs(context: Context) {
         for (k in prefs.all.keys) {
             if (k.startsWith("ch_sort_")) ed.remove(k)
         }
-        ed.putString("tpl_movie", data.movieTemplate.trim().ifBlank { "T Y" })
-        ed.putString("tpl_show", data.showTemplate.trim().ifBlank { "T Y" })
-        ed.putString("tpl_episode", data.episodeTemplate.trim().ifBlank { "S E" })
         val mediaDesign = CardDesign.entries.firstOrNull { it.name == data.mediaCardDesign } ?: CardDesign.WIDE
         val channelDesign = CardDesign.entries.firstOrNull { it.name == data.channelCardDesign } ?: CardDesign.PORTRAIT
         ed.putString("card_media", mediaDesign.name)
@@ -360,10 +357,13 @@ class AetherPrefs(context: Context) {
         ed.putStringSet("hidden_folders", data.hiddenFolderIds.map { it.toString() }.toSet())
         ed.putBoolean("hw_decode", data.hwDecode)
         ed.putBoolean("auto_play_next", data.autoPlayNext)
+        ed.putBoolean("seamless_next", data.seamlessNext)
+        ed.putBoolean("show_skip_buttons", data.showSkipButtons)
         ed.putBoolean("remember_loop", data.rememberLoop)
         ed.putBoolean("gesture_dtap", data.doubleTapSeek)
         ed.putBoolean("gesture_bright", data.swipeBrightness)
         ed.putBoolean("gesture_vol", data.swipeVolume)
+        ed.putBoolean("gesture_hold_speed", data.holdForSpeed)
         ed.putBoolean("double_back_exit", data.doubleBackToExit)
         ed.putInt("sub_text_size_sp", data.subTextSizeSp.coerceIn(12, 36))
         ed.putString("sub_font_family", data.subFontFamily.ifBlank { "Default" })

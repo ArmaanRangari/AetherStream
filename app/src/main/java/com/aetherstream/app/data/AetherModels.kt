@@ -82,9 +82,6 @@ data class WatchProgress(
 data class AetherBackupData(
     val version: Int = 1,
     val exportedAtMs: Long = 0L,
-    val movieTemplate: String = "T Y",
-    val showTemplate: String = "T Y",
-    val episodeTemplate: String = "S E",
     val mediaCardDesign: String = "WIDE",
     val channelCardDesign: String = "PORTRAIT",
     val showSeeAllCards: Boolean = true,
@@ -98,10 +95,13 @@ data class AetherBackupData(
     val hiddenFolderIds: List<Int> = emptyList(),
     val hwDecode: Boolean = true,
     val autoPlayNext: Boolean = true,
+    val seamlessNext: Boolean = false,
+    val showSkipButtons: Boolean = true,
     val rememberLoop: Boolean = false,
     val doubleTapSeek: Boolean = true,
     val swipeBrightness: Boolean = false,
     val swipeVolume: Boolean = false,
+    val holdForSpeed: Boolean = true,
     val doubleBackToExit: Boolean = false,
     val subTextSizeSp: Int = 20,
     val subFontFamily: String = "Default",
@@ -339,30 +339,5 @@ object MediaSequenceSorter {
             }
             ChannelSortMode.AUTO -> items
         }
-    }
-}
-
-object SearchTemplateFormatter {
-    fun formatMovie(template: String, title: String, year: String?): String {
-        val cleanTitle = title.replace(Regex("[^A-Za-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-        val cleanYear = year?.take(4).orEmpty()
-        return template
-            .replace("T", cleanTitle)
-            .replace("Y", cleanYear)
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
-
-    fun formatEpisode(template: String, showTitle: String, season: Int, episode: Int): String {
-        val cleanTitle = showTitle.replace(Regex("[^A-Za-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-        val s2 = season.toString().padStart(2, '0')
-        val e2 = episode.toString().padStart(2, '0')
-        return template
-            .replace("SxxExx", "S${s2}E${e2}")
-            .replace("S", season.toString())
-            .replace("E", episode.toString())
-            .replace("T", cleanTitle)
-            .replace(Regex("\\s+"), " ")
-            .trim()
     }
 }

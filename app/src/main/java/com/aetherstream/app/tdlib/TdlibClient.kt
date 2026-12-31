@@ -220,10 +220,46 @@ class TdlibClient(private val context: Context) {
         }
     }
 
+    suspend fun resolveFreshFileId(chatId: Long, messageId: Long, fallbackFileId: Int): Int {
+        if (chatId == 0L || messageId == 0L) return fallbackFileId
+        send(TdApi.GetChat(chatId), 4_000L)
+        val msg = send(TdApi.GetMessage(chatId, messageId), 6_000L) as? TdApi.Message
+            ?: return fallbackFileId
+        val file: TdApi.File? = when (val c = msg.content) {
+            is TdApi.MessageVideo -> c.video?.video
+            is TdApi.MessageDocument -> c.document?.document
+            is TdApi.MessageAudio -> c.audio?.audio
+            is TdApi.MessageAnimation -> c.animation?.animation
+            else -> null
+        }
+        if (file != null && file.id > 0) {
+            cachedFiles[file.id] = file
+            return file.id
+        }
+        return fallbackFileId
+    }
+
     suspend fun getFile(fileId: Int): TdApi.File? {
         val res = send(TdApi.GetFile(fileId), 6_000L) as? TdApi.File
         if (res != null) cachedFiles[res.id] = res
         return res ?: cachedFiles[fileId]
+    }
+
+    suspend fun prewarmFile(fileId: Int, limitBytes: Long = 16L * 1024L * 1024L) {
+        if (fileId <= 0) return
+        val existing = cachedFiles[fileId]
+        if (existing != null && existing.local.isDownloadingCompleted) return
+        val res = send(TdApi.DownloadFile(fileId, 16, 0L, limitBytes, false), 4_000L) as? TdApi.File
+        if (res != null) cachedFiles[res.id] = res
+    }
+
+    suspend fun prewarmRange(fileId: Int, offset: Long, limitBytes: Long = 5L * 1024L * 1024L) {
+        if (fileId <= 0 || offset < 0L) return
+        val existing = cachedFiles[fileId]
+        if (existing != null && existing.local.isDownloadingCompleted) return
+        val aligned = (offset / 4096L) * 4096L
+        val res = send(TdApi.DownloadFile(fileId, 16, aligned, limitBytes, false), 4_000L) as? TdApi.File
+        if (res != null) cachedFiles[res.id] = res
     }
 
     suspend fun downloadSmallFile(fileId: Int): String? {

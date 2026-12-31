@@ -2,6 +2,22 @@
 
 All notable changes to **AetherStream** will be documented in this file.
 
+## [v1.0.2] - 2026-12-31
+
+### Player & Gestures
+- **Hold for 2x Speed Gesture:** Tap and hold anywhere on the player to play at `2.0x` with a floating top-center `‹ 2x ›` pill; slide left or right while holding to adjust speed from `0.25x` to `4.0x` in `0.25x` steps with haptic ticks, and release to restore previous speed.
+- **Gesture Controls Toggle:** Added **Hold for 2x Speed** in *Settings → Playback → Gesture Controls* (enabled by default and included in backup/restore).
+- **3-DB Skip Segment Consensus:** Upgraded online Intro / Recap / Credits detection to query **TheIntroDB v3** (with file `duration_ms`), **IntroDB** (with `no_intro`/`no_recap`/`no_outro` absence flags), and **IntroHater** (with `verified`, `votes`, and `confidence`) in parallel using ±6s cluster majority voting and sanity bounds on top of embedded MKV chapters.
+- **Skip UI & Seamless Next Episode:** Added floating *Skip Intro / Recap / Credits / Next Episode* pill, scrubber skip markers, background next-episode pre-warming with fresh TDLib file ID resolution, and gapless MPV auto-advance.
+- **Smart Continue Watching Queue:** Resuming a single item from Continue Watching now automatically hydrates and sorts remaining episodes from that channel into the active queue.
+
+### Titles & Home Screen
+- **Clean Player Titles:** Formats episodes as `SxxExx · Episode Title`, strips release/codec noise, preserves split-file markers (`· Part X`), and strictly respects the *TMDB media titles* channel scope (All / Selected / Ignored).
+- **Two-Line Home Cards + Episode Tags:** Added channel name as Line 2 and `SxxExx ·` prefixes on **Continue Watching** and **Recently Added** cards with single-line ellipsis for uniform row height.
+
+### Fixes
+- Fixed stray year/tag prefix leaking into player titles from tab-separated TMDB cache entries.
+- Fixed Compose property delegate typing in `PlayerQueue.kt`.
 ## [v1.0.1] - 2026-12-31
 
 ### TMDB Metadata & Clean Media Cards

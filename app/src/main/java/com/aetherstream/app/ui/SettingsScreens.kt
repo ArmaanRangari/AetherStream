@@ -42,7 +42,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
@@ -159,7 +158,7 @@ fun SettingsRootScreen(
 ) {
     val focusMap = remember {
         listOf(
-            "Playback", "Explore", "Appearance", "Content Controls",
+            "Playback", "Appearance", "Content Controls",
             "Storage", "Backup & Restore", "Account", "Check for Updates", "About",
         ).associateWith { FocusRequester() }
     }
@@ -178,7 +177,6 @@ fun SettingsRootScreen(
     val updater = rememberUpdateChecker()
     SettingsScaffold("Settings", onBack) {
         SettingsRow("Playback", icon = Icons.Rounded.PlayCircle, focusRequester = focusMap.getValue("Playback")) { openSection("Playback", OverlayScreen.SettingsPlayback) }
-        SettingsRow("Explore", icon = Icons.Rounded.Explore, focusRequester = focusMap.getValue("Explore")) { openSection("Explore", OverlayScreen.SettingsDiscover) }
         SettingsRow("Appearance", icon = Icons.Rounded.Palette, focusRequester = focusMap.getValue("Appearance")) { openSection("Appearance", OverlayScreen.SettingsAppearance) }
         SettingsRow("Content Controls", icon = Icons.Rounded.Lock, focusRequester = focusMap.getValue("Content Controls")) { openSection("Content Controls", OverlayScreen.SettingsContentControls) }
         SettingsRow("Storage", icon = Icons.Rounded.Storage, focusRequester = focusMap.getValue("Storage")) { openSection("Storage", OverlayScreen.SettingsStorage) }
@@ -244,6 +242,54 @@ fun SettingsPlaybackScreen(st: MainUiState, vm: AetherViewModel, onBack: () -> U
             modifier = Modifier
                 .fillMaxWidth()
                 .tvFocusRing(RoundedCornerShape(14.dp), 1.02f)
+                .clickable(enabled = st.autoPlayNext) { vm.setSeamlessNext(!st.seamlessNext) }
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    "Seamless next transition",
+                    color = if (st.autoPlayNext) Palette.Text else Palette.Muted,
+                    fontSize = 15.sp,
+                )
+                Text(
+                    if (!st.autoPlayNext) "Requires Auto-play next video"
+                    else if (st.seamlessNext) "Pre-buffers next video for gapless playback"
+                    else "Disabled",
+                    color = Palette.Muted,
+                    fontSize = 12.sp,
+                )
+            }
+            Switch(
+                checked = st.seamlessNext && st.autoPlayNext,
+                onCheckedChange = null,
+                enabled = st.autoPlayNext,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvFocusRing(RoundedCornerShape(14.dp), 1.02f)
+                .clickable { vm.setShowSkipButtons(!st.showSkipButtons) }
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Skip intro & credits", color = Palette.Text, fontSize = 15.sp)
+                Text(
+                    if (st.showSkipButtons) "Show skip button using chapters & intro DB" else "Disabled",
+                    color = Palette.Muted,
+                    fontSize = 12.sp,
+                )
+            }
+            Switch(checked = st.showSkipButtons, onCheckedChange = null)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvFocusRing(RoundedCornerShape(14.dp), 1.02f)
                 .clickable { vm.setRememberLoop(!st.rememberLoop) }
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -259,6 +305,7 @@ fun SettingsPlaybackScreen(st: MainUiState, vm: AetherViewModel, onBack: () -> U
             if (st.doubleTapSeek) "Double Tap ±10s" else null,
             if (st.swipeBrightness) "Brightness" else null,
             if (st.swipeVolume) "Volume" else null,
+            if (st.holdForSpeed) "Hold 2x Speed" else null,
         ).joinToString(", ").ifBlank { "No gestures enabled" }
         SettingsRow("Gesture Controls", gestureSummary) { showGestureDialog = true }
 
@@ -283,6 +330,7 @@ fun SettingsPlaybackScreen(st: MainUiState, vm: AetherViewModel, onBack: () -> U
         var dtap by remember { mutableStateOf(st.doubleTapSeek) }
         var bright by remember { mutableStateOf(st.swipeBrightness) }
         var vol by remember { mutableStateOf(st.swipeVolume) }
+        var holdSpeed by remember { mutableStateOf(st.holdForSpeed) }
         AlertDialog(
             onDismissRequest = { showGestureDialog = false },
             containerColor = Palette.CardElevated,
@@ -301,84 +349,21 @@ fun SettingsPlaybackScreen(st: MainUiState, vm: AetherViewModel, onBack: () -> U
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(10.dp), 1.02f).clickable { vol = !vol }.padding(horizontal = 6.dp, vertical = 6.dp),
                     ) { Checkbox(vol, null); Spacer(Modifier.width(8.dp)); Text("Volume", color = Palette.Text) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(10.dp), 1.02f).clickable { holdSpeed = !holdSpeed }.padding(horizontal = 6.dp, vertical = 6.dp),
+                    ) { Checkbox(holdSpeed, null); Spacer(Modifier.width(8.dp)); Text("Hold for 2x Speed", color = Palette.Text) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    onClick = { vm.setGestures(dtap, bright, vol); showGestureDialog = false },
+                    onClick = { vm.setGestures(dtap, bright, vol, holdSpeed); showGestureDialog = false },
                     modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp), 1.04f),
                 ) { Text("OK", color = Palette.PillWhite) }
             },
             dismissButton = {
                 TextButton(
                     onClick = { showGestureDialog = false },
-                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp), 1.04f),
-                ) { Text("Cancel", color = Palette.Muted) }
-            },
-        )
-    }
-}
-
-@Composable
-fun SettingsDiscoverScreen(st: MainUiState, vm: AetherViewModel, onBack: () -> Unit) {
-    var editing by remember { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf("") }
-
-    val firstDiscoverFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        androidx.compose.runtime.withFrameNanos { }
-        kotlinx.coroutines.delay(50)
-        runCatching { firstDiscoverFocus.requestFocus() }
-    }
-    SettingsScaffold("Explore", onBack) {
-        Text("Search Format", color = Palette.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, start = 8.dp))
-        SettingsRow("Movie search format", "${st.movieTemplate}, Preview: MovieTitle 2026", focusRequester = firstDiscoverFocus) {
-            draft = st.movieTemplate
-            editing = "movie"
-        }
-        SettingsRow("Show search format", "${st.showTemplate}, Preview: ShowTitle 2026") {
-            draft = st.showTemplate
-            editing = "show"
-        }
-        SettingsRow("Season & episode format", "${st.episodeTemplate}, Preview: 1 3") {
-            draft = st.episodeTemplate
-            editing = "episode"
-        }
-    }
-
-    editing?.let { mode ->
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            containerColor = Palette.CardElevated,
-            title = {
-                Text(
-                    when (mode) {
-                        "tmdb" -> "TMDB API Key (v3)"
-                        "movie" -> "Movie search format"
-                        "show" -> "Show search format"
-                        else -> "Season & episode format"
-                    },
-                    color = Palette.Text,
-                )
-            },
-            text = { OutlinedTextField(value = draft, onValueChange = { draft = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        when (mode) {
-                            "tmdb" -> vm.saveTmdbKey(draft)
-                            "movie" -> vm.saveMovieTemplate(draft)
-                            "show" -> vm.saveShowTemplate(draft)
-                            else -> vm.saveEpisodeTemplate(draft)
-                        }
-                        editing = null
-                    },
-                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp), 1.04f),
-                ) { Text("Apply", color = Palette.PillWhite) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { editing = null },
                     modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp), 1.04f),
                 ) { Text("Cancel", color = Palette.Muted) }
             },
@@ -751,7 +736,7 @@ fun SettingsContentControlsScreen(st: MainUiState, vm: AetherViewModel, onBack: 
     }
 
     if (showLockedDialog) {
-        val options = listOf("Explore", "Search", "My Channels", "Library", "Settings – Playback", "Settings – Discover", "Settings – Appearance")
+        val options = listOf("Explore", "Search", "My Channels", "Library", "Settings – Playback", "Settings – Appearance")
         var selected by remember { mutableStateOf(st.lockedScreens) }
         AlertDialog(
             onDismissRequest = { showLockedDialog = false },

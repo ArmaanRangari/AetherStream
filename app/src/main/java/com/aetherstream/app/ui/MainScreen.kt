@@ -216,7 +216,7 @@ fun AetherRoot(vm: AetherViewModel) {
         }
     }
 
-    val onPlayQueue: (List<MediaItem>, Int) -> Unit = { q, idx -> q.getOrNull(idx)?.let { vm.requestMediaPlay(it) { PlayerActivity.launch(context, q, idx) } } }
+    val onPlayQueue: (List<MediaItem>, Int) -> Unit = { q, idx -> q.getOrNull(idx)?.let { vm.requestMediaPlay(it) { com.aetherstream.app.player.PlayerQueue.episodeTitlesByKey = st.episodeTitlesByKey; PlayerActivity.launch(context, q, idx) } } }
 
     val overlayStack = remember(st.overlayBackStack, st.overlay) {
         if (st.overlay == OverlayScreen.None) emptyList() else st.overlayBackStack + st.overlay
@@ -307,7 +307,6 @@ fun AetherRoot(vm: AetherViewModel) {
                     onSectionOpened = { lastSettingsSection = it },
                 )
                 OverlayScreen.SettingsPlayback -> SettingsPlaybackScreen(st, vm) { vm.goBack() }
-                OverlayScreen.SettingsDiscover -> SettingsDiscoverScreen(st, vm) { vm.goBack() }
                 OverlayScreen.SettingsAppearance -> SettingsAppearanceScreen(st, vm) { vm.goBack() }
                 OverlayScreen.SettingsContentControls -> SettingsContentControlsScreen(st, vm) { vm.goBack() }
                 OverlayScreen.SettingsStorage -> SettingsStorageScreen(st, vm) { vm.goBack() }
@@ -1118,7 +1117,7 @@ private fun HomeScreen(
                                     .onFocusChanged { ctaFocused = it.isFocused }
                                     .clickable {
                                         if (featuredContinue != null) {
-                                            onPlayQueue(continueQueue, 0)
+                                            onPlayQueue(listOf(featuredContinue.second), 0)
                                         } else {
                                             onPlayQueue(visibleRecent, 0)
                                         }
@@ -1405,7 +1404,7 @@ private fun HomeScreen(
                                             selectedContinueKeys = next
                                             if (next.isEmpty()) editingContinue = false
                                         } else {
-                                            onPlayQueue(continueQueue, idx)
+                                            onPlayQueue(listOf(continueQueue[idx]), 0)
                                         }
                                     },
                                     onLongClick = {
@@ -1527,13 +1526,24 @@ private fun HomeScreen(
                                     modifier = Modifier.align(Alignment.BottomStart),
                                 )
                             }
-                            Text(
-                                resolveMediaTitle(st, item),
-                                color = Palette.Text,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    resolveMediaTitle(st, item, includeEpisodeTag = true),
+                                    color = Palette.Text,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item.channelTitle.isNotBlank()) {
+                                    Text(
+                                        item.channelTitle,
+                                        color = Palette.Muted,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1639,13 +1649,24 @@ private fun HomeScreen(
                                     )
                                 }
                             }
-                            Text(
-                                resolveMediaTitle(st, item),
-                                color = Palette.Text,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    resolveMediaTitle(st, item, includeEpisodeTag = true),
+                                    color = Palette.Text,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item.channelTitle.isNotBlank()) {
+                                    Text(
+                                        item.channelTitle,
+                                        color = Palette.Muted,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1886,13 +1907,25 @@ private fun parseMusicVideoMeta(item: MediaItem, channelTitle: String = ""): Pai
     return if (cleaned.isNotBlank() && cleaned != raw) cleaned to "" else null
 }
 
-private fun resolveMediaTitle(st: MainUiState, item: MediaItem): String {
+private fun resolveMediaTitle(st: MainUiState, item: MediaItem, includeEpisodeTag: Boolean = false): String {
     if (!st.showTmdbEpisodeTitle(item.chatId)) return item.meta.displayTitle
     val raw = st.episodeTitlesByKey[item.key]
     if (raw != null) {
         val tag = raw.substringBefore('\t').takeIf { it.isNotBlank() }
         val title = raw.substringAfter('\t', "").trim()
-        if (title.isNotBlank()) return formatMediaLine1(title, tag, item)
+        if (title.isNotBlank()) {
+            val base = formatMediaLine1(title, tag, item)
+            if (!includeEpisodeTag) return base
+            val sxeRegex = Regex("""(?i)\bS(\d{1,2})\s*[._-]?\s*E(\d{1,3})\b""")
+            val sxeMatch = tag?.let { sxeRegex.find(it) }
+                ?: sxeRegex.find(item.rawFileName)
+                ?: sxeRegex.find(item.meta.displayTitle)
+                ?: sxeRegex.find(item.caption)
+            val epTag = sxeMatch?.let { m ->
+                "S${m.groupValues[1].padStart(2, '0')}E${m.groupValues[2].padStart(2, '0')}"
+            }
+            return if (epTag != null && !base.startsWith(epTag, ignoreCase = true)) "$epTag \u00B7 $base" else base
+        }
     }
     val chTitle = st.channels.firstOrNull { it.chatId == item.chatId }?.title.orEmpty()
     return parseMusicVideoMeta(item, chTitle)?.first ?: item.meta.displayTitle
@@ -3643,7 +3676,7 @@ private fun ProfileTabScreen(isTv: Boolean, st: MainUiState, vm: AetherViewModel
                     },
                     TvSpaceTile(
                         title = "Settings",
-                        desc = "Playback, Explore, Appearance, Storage & Account",
+                        desc = "Playback, Appearance, Storage & Account",
                         icon = Icons.Rounded.Settings,
                         tint = Color(0xFF10B981),
                         req = settingsFocus,

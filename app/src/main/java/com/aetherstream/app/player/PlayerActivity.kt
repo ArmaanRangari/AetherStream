@@ -61,6 +61,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -201,6 +202,17 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
     private var currentItem: MediaItem? = null
     private var activeStreamFileId: Int = 0
     private var suppressAutoNextUntilLoaded: Boolean = true
+    private var skipSegments by mutableStateOf<List<SkipSegment>>(emptyList())
+    private var isHoldSpeedActive by mutableStateOf(false)
+    private var holdSpeedValue by mutableFloatStateOf(2.0f)
+    private var preHoldSpeed: Float = 1.0f
+    private var appendedNextQueueIndex: Int = -1
+    private var prewarmedNextQueueIndex: Int = -1
+    private val prewarmedSkipIds = mutableSetOf<String>()
+    private var prepareStreamJob: kotlinx.coroutines.Job? = null
+    private var hydrateQueueJob: kotlinx.coroutines.Job? = null
+    private var skipJob: kotlinx.coroutines.Job? = null
+    private var prewarmNextJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -252,8 +264,9 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
         val idx = intent.getIntExtra("queue_index", 0)
         PlayerQueue.currentIndex = idx.coerceIn(0, (PlayerQueue.items.size - 1).coerceAtLeast(0))
         currentItem = PlayerQueue.items.getOrNull(PlayerQueue.currentIndex)
-        currentTitle = currentItem?.meta?.displayTitle ?: intent.getStringExtra("title").orEmpty()
+        currentTitle = currentItem?.let { formatPlayerTitle(it) } ?: intent.getStringExtra("title").orEmpty()
         currentSubtitle = currentItem?.channelTitle.orEmpty()
+        hydrateChannelQueueIfSingle()
         isLooping = app.prefs.rememberLoop
         subTextSizeSp = app.prefs.subTextSizeSp
         subFontFamily = app.prefs.subFontFamily
@@ -366,11 +379,260 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
         MPVLib.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
         MPVLib.observeProperty("sub-text", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         MPVLib.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        MPVLib.observeProperty("playlist-pos", MPVLib.MpvFormat.MPV_FORMAT_INT64)
         MPVLib.addObserver(this)
+    }
+
+    private fun formatPlayerTitle(item: MediaItem): String {
+        val fallback = item.meta.displayTitle.ifBlank { item.rawFileName }.trim()
+        val useTmdbTitle = app.prefs.tmdbEpisodeTitles && if (app.prefs.tmdbTitleOnlySelected) {
+            item.chatId in app.prefs.tmdbTitleIncludedChatIds
+        } else {
+            item.chatId !in app.prefs.tmdbTitleExcludedChatIds
+        }
+        if (!useTmdbTitle) return fallback
+
+        val raw = item.rawFileName.ifBlank { item.meta.displayTitle }.trim()
+        if (raw.isBlank()) return fallback
+
+        val noExt = raw.replace(Regex("""(?i)\.(mkv|mp4|webm|avi|mov|m4v|ts|m2ts)$"""), "")
+        val releaseTagRegex = Regex(
+            """(?i)(?:^|[\s._\-\(\[])(?:2160p|1080p|720p|576p|480p|360p|4k|uhd|web[\s._-]?dl|webrip|bluray|bdrip|brrip|hdrip|dvdrip|hdtv|remux|nf|amzn|dsnp|hmax|atvp|hulu|ddp\d|dd\d|eac3|ac3|aac|dts|truehd|atmos|flac|x264|x265|h[\s._-]?264|h[\s._-]?265|hevc|av1|xvid|10bit|8bit|hdr\d*|dv|dolby[\s._-]?vision|dual[\s._-]?audio|multi[\s._-]?audio|esubs?|msubs?|hc[\s._-]?sub)(?:\b|[\s._\-\)\]]|$)""",
+        )
+
+        fun stripNoise(s: String): String {
+            val spaced = s.replace(Regex("""[._]+"""), " ")
+            val cut = releaseTagRegex.find(spaced)?.let { spaced.substring(0, it.range.first) } ?: spaced
+            return cut.replace(Regex("""\s+"""), " ")
+                .trim(' ', '-', '–', '—', ':', '|', '.', ',', '(', '[')
+        }
+
+        val sxeRegex = Regex("""(?i)\bS(\d{1,2})\s*[._-]?\s*E(\d{1,3})\b""")
+        val epOnlyRegex = Regex("""(?i)\b(?:ep?|episode)[\s._-]*0?(\d{1,3})\b""")
+        val chSeasonRegex = Regex("""(?i)\b(?:season\s*0?(\d{1,2})|s0?(\d{1,2}))\b""")
+
+        val tmdbRaw = PlayerQueue.episodeTitlesByKey[item.key]
+        val tmdbTag = tmdbRaw?.takeIf { '\t' in it }?.substringBefore('\t')?.trim()?.takeIf { it.isNotBlank() }
+        val tmdbTitle = (if (tmdbRaw != null && '\t' in tmdbRaw) tmdbRaw.substringAfter('\t') else tmdbRaw)
+            ?.replace(Regex("""(?i)^(?:S\d{1,2}E\d{1,3}|E\d{1,3})\s*[\u00B7\-–—:|]?\s*"""), "")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+        val sxeMatch = tmdbTag?.let { sxeRegex.find(it) }
+            ?: sxeRegex.find(noExt)
+            ?: sxeRegex.find(item.meta.displayTitle)
+            ?: sxeRegex.find(item.caption)
+
+        val epTag: String? = when {
+            sxeMatch != null -> {
+                val s = sxeMatch.groupValues[1].padStart(2, '0')
+                val e = sxeMatch.groupValues[2].padStart(2, '0')
+                "S${s}E${e}"
+            }
+            else -> {
+                val epM = epOnlyRegex.find(noExt) ?: epOnlyRegex.find(item.meta.displayTitle)
+                if (epM != null) {
+                    val e = epM.groupValues[1].padStart(2, '0')
+                    val chS = chSeasonRegex.find(item.channelTitle)?.let { m ->
+                        (m.groupValues[1].ifBlank { m.groupValues[2] }).padStart(2, '0')
+                    }
+                    if (chS != null) "S${chS}E${e}" else "E${e}"
+                } else {
+                    null
+                }
+            }
+        }
+
+        val partRegex = Regex("""(?i)(?:^|[\s._\-\(\[])(?:part|pt|cd|disc|disk)[\s._-]*0?(\d{1,2})(?:\b|[\s._\-\)\]/]|$)""")
+        val shortPartRegex = Regex("""(?i)(?:[\s._\-\(\[])p0?(\d{1,2})(?:$|[\s._\-\)\]/])""")
+        val partSources = listOf(noExt, item.meta.displayTitle, item.caption)
+        val partNum = (
+            partSources.firstNotNullOfOrNull { src -> partRegex.find(src)?.groupValues?.get(1)?.toIntOrNull() }
+                ?: partSources.firstNotNullOfOrNull { src -> shortPartRegex.find(src)?.groupValues?.get(1)?.toIntOrNull() }
+            )?.takeIf { it in 1..99 }
+
+        fun appendPart(title: String): String {
+            if (partNum == null) return title
+            val alreadyHasPart = Regex("""(?i)\b(?:part|pt|cd|disc|disk)[\s._-]*0?$partNum\b""").containsMatchIn(title)
+            return if (alreadyHasPart) title else "$title \u00B7 Part $partNum"
+        }
+
+        if (epTag != null) {
+            if (tmdbTitle != null) return appendPart("$epTag \u00B7 $tmdbTitle")
+
+            val inFileMatch = sxeRegex.find(noExt) ?: epOnlyRegex.find(noExt)
+            val afterEp = inFileMatch?.let { stripNoise(noExt.substring(it.range.last + 1)) }.orEmpty()
+            if (afterEp.isNotBlank()) return appendPart("$epTag \u00B7 $afterEp")
+
+            val beforeEp = inFileMatch?.let { stripNoise(noExt.substring(0, it.range.first)) }.orEmpty()
+            return appendPart(if (beforeEp.isNotBlank()) "$epTag \u00B7 $beforeEp" else epTag)
+        }
+
+        if (tmdbTitle != null) return appendPart(tmdbTitle)
+        return appendPart(stripNoise(noExt).ifBlank { fallback })
+    }
+    private fun hydrateChannelQueueIfSingle() {
+        val item = currentItem ?: return
+        if (PlayerQueue.items.size != 1 || item.chatId == 0L) return
+        hydrateQueueJob?.cancel()
+        val itemKey = item.key
+        hydrateQueueJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            val loaded = runCatching {
+                app.tdlib.loadChannelMedia(
+                    chatId = item.chatId,
+                    channelTitle = item.channelTitle,
+                    limit = 100,
+                )
+            }.getOrDefault(emptyList())
+            val sameKind = loaded.filter { it.kind == item.kind }
+            if (sameKind.size <= 1) return@launch
+            val savedSort = app.prefs.getChannelSortMode(item.chatId)
+            val sortMode = com.aetherstream.app.data.ChannelSortMode.entries.firstOrNull { it.name == savedSort }
+                ?: com.aetherstream.app.data.ChannelSortMode.AUTO
+            val sorted = com.aetherstream.app.data.MediaSequenceSorter.sort(sameKind, sortMode, item.channelTitle)
+            val foundIdx = sorted.indexOfFirst { it.key == itemKey }
+            if (foundIdx < 0) return@launch
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (currentItem?.key != itemKey || PlayerQueue.items.size != 1) return@runOnUiThread
+                PlayerQueue.items = sorted
+                PlayerQueue.currentIndex = foundIdx
+            }
+        }
+    }
+
+    private fun loadSkipSegmentsForCurrentItem() {
+        val item = currentItem ?: return
+        skipJob?.cancel()
+        val itemKey = item.key
+        val dur = if (durationSec > 10.0) durationSec else item.durationSec.toDouble()
+        val embedded = if (mpvInitialized) SkipSegmentResolver.extractEmbeddedChapters(dur) else emptyList()
+        skipSegments = embedded
+        if (embedded.any { it.type == SkipSegmentType.INTRO } && embedded.any { it.type == SkipSegmentType.CREDITS }) {
+            return
+        }
+        val apiKey = app.prefs.tmdbApiKey
+        skipJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            val online = runCatching { SkipSegmentResolver.fetchOnlineSegments(item, apiKey, dur) }.getOrDefault(emptyList())
+            if (online.isEmpty()) return@launch
+            val merged = linkedMapOf<SkipSegmentType, SkipSegment>()
+            embedded.forEach { merged[it.type] = it }
+            online.forEach { merged.putIfAbsent(it.type, it) }
+            val finalList = merged.values.sortedBy { it.startSec }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed && currentItem?.key == itemKey) {
+                    skipSegments = finalList
+                }
+            }
+        }
+    }
+
+    private fun maybePrewarmSkipTargets() {
+        if (skipSegments.isEmpty() || durationSec <= 10.0) return
+        for (seg in skipSegments) {
+            if (seg.id in prewarmedSkipIds) continue
+            if (positionSec < seg.startSec - 15.0 || positionSec > seg.endSec) continue
+            when (seg.type) {
+                SkipSegmentType.RECAP, SkipSegmentType.INTRO -> {
+                    prewarmedSkipIds.add(seg.id)
+                    val fid = activeStreamFileId
+                    if (fid > 0) {
+                        val fileSize = runCatching { MPVLib.getPropertyDouble("file-size") }.getOrNull() ?: 0.0
+                        if (fileSize > 0.0) {
+                            val offset = ((seg.endSec / durationSec).coerceIn(0.0, 0.98) * fileSize).toLong()
+                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                runCatching { app.tdlib.prewarmRange(fid, offset) }
+                            }
+                        }
+                    }
+                }
+                SkipSegmentType.CREDITS -> {
+                    prewarmedSkipIds.add(seg.id)
+                    val nextIdx = PlayerQueue.currentIndex + 1
+                    if (nextIdx >= PlayerQueue.items.size) continue
+                    val nextItem = PlayerQueue.items[nextIdx]
+                    if (app.downloadManager.getCompletedFilePath(nextItem.key) != null) continue
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        runCatching {
+                            val freshId = app.tdlib.resolveFreshFileId(nextItem.chatId, nextItem.messageId, nextItem.fileId)
+                            app.tdlib.prewarmFile(freshId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun maybePrewarmAndQueueNext() {
+        if (suppressAutoNextUntilLoaded || isLooping || !app.prefs.autoPlayNext || !app.prefs.seamlessNext) return
+        val nextIdx = PlayerQueue.currentIndex + 1
+        if (nextIdx >= PlayerQueue.items.size) return
+        if (durationSec <= 20.0) return
+        val remaining = durationSec - positionSec
+        if (remaining > 35.0 || remaining <= 1.0) return
+        if (prewarmedNextQueueIndex == nextIdx) return
+        prewarmedNextQueueIndex = nextIdx
+
+        val nextItem = PlayerQueue.items[nextIdx]
+        val offlinePath = app.downloadManager.getCompletedFilePath(nextItem.key)
+        prewarmNextJob?.cancel()
+        prewarmNextJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            val url = if (offlinePath != null) {
+                offlinePath
+            } else {
+                val freshId = runCatching {
+                    app.tdlib.resolveFreshFileId(nextItem.chatId, nextItem.messageId, nextItem.fileId)
+                }.getOrDefault(nextItem.fileId)
+                runCatching { app.tdlib.prewarmFile(freshId) }
+                app.streamProxy.buildStreamUrl(freshId, nextItem.rawFileName)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !mpvInitialized) return@runOnUiThread
+                if (PlayerQueue.currentIndex + 1 != nextIdx || appendedNextQueueIndex == nextIdx) return@runOnUiThread
+                appendedNextQueueIndex = nextIdx
+                MPVLib.command("loadfile", url, "append")
+            }
+        }
+    }
+
+    private fun onSeamlessAdvanceTo(nextIdx: Int) {
+        if (nextIdx !in PlayerQueue.items.indices) return
+        saveCurrentProgress()
+        val prevFileId = activeStreamFileId
+        PlayerQueue.currentIndex = nextIdx
+        val nextItem = PlayerQueue.items[nextIdx]
+        currentItem = nextItem
+        appendedNextQueueIndex = -1
+        prewarmedNextQueueIndex = -1
+        skipSegments = emptyList()
+        prewarmedSkipIds.clear()
+        skipJob?.cancel()
+        val localOfflinePath = app.downloadManager.getCompletedFilePath(nextItem.key)
+        activeStreamFileId = if (localOfflinePath != null) 0 else nextItem.fileId
+        app.downloadManager.setStreamingActive(localOfflinePath == null)
+        currentTitle = formatPlayerTitle(nextItem)
+        currentSubtitle = if (localOfflinePath != null) "Offline Download" else nextItem.channelTitle
+        subDelayMs = 0
+        subSpeedRatio = 1.0f
+        currentSubText = ""
+        isBitmapSubSelected = false
+        positionSec = 0.0
+        durationSec = nextItem.durationSec.toDouble()
+        if (prevFileId != 0 && prevFileId != activeStreamFileId) {
+            app.streamProxy.abortFile(prevFileId)
+            app.cacheManager.enforceStreamCachePolicyAsync(cancelFileId = prevFileId)
+        }
     }
 
     private fun prepareCurrentItem() {
         val item = currentItem ?: return
+        prepareStreamJob?.cancel()
+        skipJob?.cancel()
+        prewarmNextJob?.cancel()
+        skipSegments = emptyList()
+        prewarmedSkipIds.clear()
+        appendedNextQueueIndex = -1
+        prewarmedNextQueueIndex = -1
         suppressAutoNextUntilLoaded = true
         val prevFileId = activeStreamFileId
         if (prevFileId != 0 && prevFileId != item.fileId) {
@@ -380,7 +642,7 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
         val localOfflinePath = app.downloadManager.getCompletedFilePath(item.key)
         activeStreamFileId = if (localOfflinePath != null) 0 else item.fileId
         app.downloadManager.setStreamingActive(localOfflinePath == null)
-        currentTitle = item.meta.displayTitle
+        currentTitle = formatPlayerTitle(item)
         currentSubtitle = if (localOfflinePath != null) "Offline Download" else item.channelTitle
         isBuffering = localOfflinePath == null
         positionSec = 0.0
@@ -398,10 +660,23 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
         if (localOfflinePath != null && pendingResumeSec <= 5.0) {
             hudHint = "Playing offline"
         }
-        val url = localOfflinePath ?: app.streamProxy.buildStreamUrl(item.fileId, item.rawFileName)
-        pendingUrl = url
-        if (surfaceBound) {
-            loadPendingUrl()
+        if (localOfflinePath != null) {
+            pendingUrl = localOfflinePath
+            if (surfaceBound) loadPendingUrl()
+            return
+        }
+        val targetKey = item.key
+        prepareStreamJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            val freshId = runCatching {
+                app.tdlib.resolveFreshFileId(item.chatId, item.messageId, item.fileId)
+            }.getOrDefault(item.fileId)
+            val url = app.streamProxy.buildStreamUrl(freshId, item.rawFileName)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || currentItem?.key != targetKey) return@runOnUiThread
+                activeStreamFileId = freshId
+                pendingUrl = url
+                if (surfaceBound) loadPendingUrl()
+            }
         }
     }
 
@@ -627,7 +902,16 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
             runOnUiThread { currentSubText = "" }
         }
     }
-    override fun eventProperty(property: String, value: Long) {}
+    override fun eventProperty(property: String, value: Long) {
+        if (property == "playlist-pos" && value > 0L) {
+            runOnUiThread {
+                val targetIdx = appendedNextQueueIndex
+                if (targetIdx == PlayerQueue.currentIndex + 1) {
+                    onSeamlessAdvanceTo(targetIdx)
+                }
+            }
+        }
+    }
     override fun eventProperty(property: String, value: String) {
         runOnUiThread {
             when (property) {
@@ -650,7 +934,11 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
     override fun eventProperty(property: String, value: Double) {
         runOnUiThread {
             when (property) {
-                "time-pos" -> positionSec = value
+                "time-pos" -> {
+                    positionSec = value
+                    maybePrewarmSkipTargets()
+                    maybePrewarmAndQueueNext()
+                }
                 "duration" -> durationSec = value
             }
         }
@@ -663,6 +951,7 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
                     suppressAutoNextUntilLoaded = false
                     isBuffering = false
                     refreshTracks()
+                    loadSkipSegmentsForCurrentItem()
                     if (pendingResumeSec > 5.0) {
                         MPVLib.command("seek", pendingResumeSec.toString(), "absolute")
                         hudHint = "Resumed at ${formatTime(pendingResumeSec)}"
@@ -673,6 +962,7 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
                     val reachedEof = MPVLib.getPropertyBoolean("eof-reached") == true ||
                         (durationSec > 5.0 && positionSec >= durationSec - 3.0)
                     if (!suppressAutoNextUntilLoaded && reachedEof && !isLooping && app.prefs.autoPlayNext &&
+                        appendedNextQueueIndex != PlayerQueue.currentIndex + 1 &&
                         PlayerQueue.currentIndex + 1 < PlayerQueue.items.size
                     ) {
                         playNext()
@@ -805,6 +1095,10 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
     }
 
     override fun onDestroy() {
+        prepareStreamJob?.cancel()
+        hydrateQueueJob?.cancel()
+        skipJob?.cancel()
+        prewarmNextJob?.cancel()
         app.downloadManager.setStreamingActive(false)
         saveCurrentProgress()
         val fid = activeStreamFileId
@@ -903,24 +1197,72 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
             )
 
             // Gesture layer (touch)
-            var gestureMod = Modifier
-                .fillMaxSize()
-                .pointerInput(isLocked, allowDoubleTap) {
-                    detectTapGestures(
-                        onTap = {
-                            showControls = !showControls
-                            interactionTick++
-                        },
-                        onDoubleTap = if (!isLocked && allowDoubleTap) {
-                            { offset ->
-                                if (offset.x < size.width / 2f) seekBy(-10.0) else seekBy(10.0)
-                                interactionTick++
+            val allowHoldSpeed = remember { app.prefs.holdForSpeed }
+            val holdSpeedStepPx = with(LocalDensity.current) { 30.dp.toPx() }
+            var gestureMod = Modifier.fillMaxSize()
+
+            if (!isLocked && allowHoldSpeed) {
+                gestureMod = gestureMod.pointerInput(isLocked, allowHoldSpeed) {
+                    var accumDx = 0f
+                    fun endHoldSpeed() {
+                        if (isHoldSpeedActive) {
+                            isHoldSpeedActive = false
+                            if (mpvInitialized) {
+                                MPVLib.setPropertyDouble("speed", preHoldSpeed.toDouble())
                             }
-                        } else {
-                            null
+                        }
+                    }
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            preHoldSpeed = speed
+                            holdSpeedValue = 2.0f
+                            accumDx = 0f
+                            isHoldSpeedActive = true
+                            if (mpvInitialized) {
+                                MPVLib.setPropertyDouble("speed", holdSpeedValue.toDouble())
+                            }
+                            runCatching { window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
+                        },
+                        onDragEnd = { endHoldSpeed() },
+                        onDragCancel = { endHoldSpeed() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            if (!isHoldSpeedActive) return@detectDragGesturesAfterLongPress
+                            accumDx += dragAmount.x
+                            val steps = (accumDx / holdSpeedStepPx).toInt()
+                            if (steps != 0) {
+                                accumDx -= steps * holdSpeedStepPx
+                                val next = ((holdSpeedValue + steps * 0.25f) * 4f).roundToInt() / 4f
+                                val clamped = next.coerceIn(0.25f, 4.0f)
+                                if (clamped != holdSpeedValue) {
+                                    holdSpeedValue = clamped
+                                    if (mpvInitialized) {
+                                        MPVLib.setPropertyDouble("speed", clamped.toDouble())
+                                    }
+                                    runCatching { window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
+                                }
+                            }
                         },
                     )
                 }
+            }
+
+            gestureMod = gestureMod.pointerInput(isLocked, allowDoubleTap) {
+                detectTapGestures(
+                    onTap = {
+                        showControls = !showControls
+                        interactionTick++
+                    },
+                    onDoubleTap = if (!isLocked && allowDoubleTap) {
+                        { offset ->
+                            if (offset.x < size.width / 2f) seekBy(-10.0) else seekBy(10.0)
+                            interactionTick++
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
 
             if (!isLocked && (allowBrightness || allowVolume)) {
                 gestureMod = gestureMod.pointerInput(allowBrightness, allowVolume) {
@@ -1093,6 +1435,89 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
                 ) {
                     Icon(Icons.Rounded.LockOpen, contentDescription = "Unlock", tint = unlockFg, modifier = Modifier.size(18.dp))
                     Text(if (isTv) "Press OK to Unlock" else "Tap to Unlock", color = unlockFg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // Floating Skip Intro / Recap / Credits pill
+            val activeSkipSegment = if (app.prefs.showSkipButtons && !isLocked && !isScrubbing) {
+                skipSegments.firstOrNull { seg ->
+                    positionSec >= seg.startSec && positionSec < (seg.endSec - 1.0)
+                }
+            } else {
+                null
+            }
+            val skipBottomPad by animateDpAsState(if (showControls) 112.dp else 28.dp, tween(180), label = "skipPad")
+            AnimatedVisibility(
+                visible = activeSkipSegment != null,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    
+                    .displayCutoutPadding()
+                    .padding(end = 24.dp, bottom = skipBottomPad),
+            ) {
+                activeSkipSegment?.let { seg ->
+                    val hasNextInQueue = PlayerQueue.currentIndex + 1 < PlayerQueue.items.size
+                    val isEndCreditsToNext = seg.type == SkipSegmentType.CREDITS && hasNextInQueue && app.prefs.autoPlayNext
+                    val label = if (isEndCreditsToNext) "Next Episode" else "Skip ${seg.type.label}"
+                    var skipFocused by remember { mutableStateOf(false) }
+                    val skipBg = if (skipFocused) Color.White else Color(0xCC111827)
+                    val skipFg = if (skipFocused) Color(0xFF0A0D14) else Color.White
+                    Row(
+                        modifier = Modifier
+                            .playerGlass(RoundedCornerShape(24.dp), tint = skipBg, borderAlpha = if (skipFocused) 0f else 0.35f)
+                            .onFocusChanged { skipFocused = it.isFocused }
+                            .clickable {
+                                if (isEndCreditsToNext) {
+                                    if (appendedNextQueueIndex == PlayerQueue.currentIndex + 1 && mpvInitialized) {
+                                        MPVLib.command("playlist-next")
+                                    } else {
+                                        playNext()
+                                    }
+                                } else {
+                                    MPVLib.command("seek", seg.endSec.toString(), "absolute")
+                                    positionSec = seg.endSec
+                                    hudHint = "Skipped ${seg.type.label}"
+                                }
+                                interactionTick++
+                            }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(label, color = skipFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Rounded.SkipNext, contentDescription = label, tint = skipFg, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            // Floating Morphe-style 2x Hold Speed pill (slide left/right to adjust)
+            AnimatedVisibility(
+                visible = isHoldSpeedActive,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(140)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(6f)
+                    .displayCutoutPadding()
+                    .padding(top = 20.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .playerGlass(RoundedCornerShape(24.dp), tint = Color(0xCC0D121F), borderAlpha = 0.28f)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("\u2039", color = Color(0x99FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        formatSpeed(holdSpeedValue),
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text("\u203A", color = Color(0x99FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -1285,6 +1710,8 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
                         SlimVideoScrubber(
                             fraction = if (isScrubbing) scrubFraction else liveFrac,
                             isScrubbing = isScrubbing,
+                            skipSegments = skipSegments,
+                            durationSec = safeDur,
                             onScrubStart = { frac ->
                                 isScrubbing = true
                                 scrubFraction = frac
@@ -1443,6 +1870,8 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
     private fun SlimVideoScrubber(
         fraction: Float,
         isScrubbing: Boolean,
+        skipSegments: List<SkipSegment> = emptyList(),
+        durationSec: Double = 0.0,
         onScrubStart: (Float) -> Unit,
         onScrubMove: (Float) -> Unit,
         onScrubEnd: (Float) -> Unit,
@@ -1530,6 +1959,25 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
                         .clip(RoundedCornerShape(50))
                         .background(Color.White),
                 )
+                if (skipSegments.isNotEmpty() && durationSec > 1.0) {
+                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                        skipSegments.forEach { seg ->
+                            val sFrac = (seg.startSec / durationSec).toFloat().coerceIn(0f, 1f)
+                            val eFrac = (seg.endSec / durationSec).toFloat().coerceIn(sFrac, 1f)
+                            val segX = sFrac * size.width
+                            val segW = ((eFrac - sFrac) * size.width).coerceAtLeast(4f)
+                            val segColor = when (seg.type) {
+                                SkipSegmentType.CREDITS -> Color(0xFFFBBF24)
+                                else -> Color(0xFF38BDF8)
+                            }
+                            drawRect(
+                                color = segColor,
+                                topLeft = Offset(segX, 0f),
+                                size = androidx.compose.ui.geometry.Size(segW, size.height),
+                            )
+                        }
+                    }
+                }
             }
 
             if (haloSize > 0.dp) {

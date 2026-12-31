@@ -8,7 +8,6 @@ import com.aetherstream.app.data.ChannelInfo
 import com.aetherstream.app.data.MediaItem
 import com.aetherstream.app.data.MediaKind
 import com.aetherstream.app.data.SavedCollection
-import com.aetherstream.app.data.SearchTemplateFormatter
 import com.aetherstream.app.data.StorageBreakdown
 import com.aetherstream.app.data.TelegramFolder
 import com.aetherstream.app.data.UserProfile
@@ -42,7 +41,6 @@ sealed class OverlayScreen {
     data class TmdbDetail(val detail: TmdbDetailResponse, val isTv: Boolean) : OverlayScreen()
     object SettingsRoot : OverlayScreen()
     object SettingsPlayback : OverlayScreen()
-    object SettingsDiscover : OverlayScreen()
     object SettingsAppearance : OverlayScreen()
     object SettingsContentControls : OverlayScreen()
     object SettingsStorage : OverlayScreen()
@@ -99,9 +97,6 @@ data class MainUiState(
     val tmdbSearchQuery: String = "",
     val isLoadingDiscover: Boolean = false,
     val tmdbApiKey: String = "",
-    val movieTemplate: String = "T Y",
-    val showTemplate: String = "T Y",
-    val episodeTemplate: String = "S E",
     val mediaCardDesign: CardDesign = CardDesign.WIDE,
     val channelCardDesign: CardDesign = CardDesign.PORTRAIT,
     val libraryOrder: List<String> = emptyList(),
@@ -132,10 +127,13 @@ data class MainUiState(
     val pinError: String? = null,
     val hwDecode: Boolean = true,
     val autoPlayNext: Boolean = true,
+    val seamlessNext: Boolean = false,
+    val showSkipButtons: Boolean = true,
     val rememberLoop: Boolean = false,
     val doubleTapSeek: Boolean = true,
     val swipeBrightness: Boolean = false,
     val swipeVolume: Boolean = false,
+    val holdForSpeed: Boolean = true,
     val doubleBackToExit: Boolean = false,
     val storage: StorageBreakdown = StorageBreakdown(),
     val isClearingCache: Boolean = false,
@@ -155,9 +153,6 @@ class AetherViewModel : ViewModel() {
             showPostLoginBackupPrompt = app.prefs.getPinnedChannelIds().isEmpty(),
             watchProgress = app.prefs.getWatchProgressList(),
             tmdbApiKey = app.prefs.tmdbApiKey,
-            movieTemplate = app.prefs.movieTemplate,
-            showTemplate = app.prefs.showTemplate,
-            episodeTemplate = app.prefs.episodeTemplate,
             mediaCardDesign = app.prefs.mediaCardDesign,
             channelCardDesign = app.prefs.channelCardDesign,
             showSeeAllCards = app.prefs.showSeeAllCards,
@@ -171,10 +166,13 @@ class AetherViewModel : ViewModel() {
             hiddenFolderIds = app.prefs.getHiddenFolderIds(),
             hwDecode = app.prefs.hwDecode,
             autoPlayNext = app.prefs.autoPlayNext,
+            seamlessNext = app.prefs.seamlessNext,
+            showSkipButtons = app.prefs.showSkipButtons,
             rememberLoop = app.prefs.rememberLoop,
             doubleTapSeek = app.prefs.doubleTapSeek,
             swipeBrightness = app.prefs.swipeBrightness,
             swipeVolume = app.prefs.swipeVolume,
+            holdForSpeed = app.prefs.holdForSpeed,
             doubleBackToExit = app.prefs.doubleBackToExit,
             libraryOrder = app.prefs.libraryOrder,
             tmdbChannelCovers = app.prefs.tmdbChannelCovers,
@@ -406,7 +404,6 @@ class AetherViewModel : ViewModel() {
             OverlayScreen.MyChannelsPicker -> "My Channels" to false
             OverlayScreen.LibraryGrid -> "Library" to false
             OverlayScreen.SettingsPlayback -> "Settings – Playback" to false
-            OverlayScreen.SettingsDiscover -> "Settings – Discover" to false
             OverlayScreen.SettingsAppearance -> "Settings – Appearance" to false
             OverlayScreen.SettingsContentControls -> "Settings – Content Controls" to true
             is OverlayScreen.ChannelDetail ->
@@ -458,7 +455,6 @@ class AetherViewModel : ViewModel() {
         val remainingStack = if (popped != null) cur.overlayBackStack.dropLast(1) else emptyList()
         val next = popped ?: when (ov) {
             OverlayScreen.SettingsPlayback,
-            OverlayScreen.SettingsDiscover,
             OverlayScreen.SettingsAppearance,
             OverlayScreen.SettingsContentControls,
             OverlayScreen.SettingsStorage,
@@ -1263,37 +1259,55 @@ class AetherViewModel : ViewModel() {
 
     fun setSearchFilter(k: MediaKind?) = _state.update { it.copy(searchFilter = k) }
 
-    fun runSearch(explicitQuery: String? = null) {
+    fun runSearch(explicitQuery: String? = null, fallbackQuery: String? = null) {
         val q = (explicitQuery ?: _state.value.searchQuery).trim()
         if (q.isBlank()) return
+        val fb = fallbackQuery?.trim()?.takeIf { it.isNotBlank() && !it.equals(q, ignoreCase = true) }
         val initLocal = _state.value.channels.filter {
             it.chatId !in _state.value.hiddenChannelIds && it.title.contains(q, ignoreCase = true)
         }
         _state.update { it.copy(searchQuery = q, searchChannels = initLocal, isSearching = true) }
         viewModelScope.launch {
-            val st = _state.value
-            val channelsById = st.channels.associateBy { it.chatId }
-            val (foundMedia, remoteChats) = coroutineScope {
-                val mediaDef = async {
-                    app.tdlib.searchAllMedia(
-                        query = q,
-                        channelsById = channelsById,
-                        hiddenChannelIds = st.hiddenChannelIds,
-                    )
+            suspend fun executeQuery(query: String, localHits: List<ChannelInfo>): Pair<List<MediaItem>, List<ChannelInfo>> {
+                val st = _state.value
+                val channelsById = st.channels.associateBy { it.chatId }
+                val (media, remote) = coroutineScope {
+                    val mediaDef = async {
+                        app.tdlib.searchAllMedia(
+                            query = query,
+                            channelsById = channelsById,
+                            hiddenChannelIds = st.hiddenChannelIds,
+                        )
+                    }
+                    val chatsDef = async {
+                        app.tdlib.searchChats(
+                            query = query,
+                            hiddenChannelIds = st.hiddenChannelIds,
+                        )
+                    }
+                    mediaDef.await() to chatsDef.await()
                 }
-                val chatsDef = async {
-                    app.tdlib.searchChats(
-                        query = q,
-                        hiddenChannelIds = st.hiddenChannelIds,
-                    )
-                }
-                mediaDef.await() to chatsDef.await()
+                val merged = (localHits + remote)
+                    .distinctBy { it.chatId }
+                    .filter { it.chatId !in _state.value.hiddenChannelIds }
+                return media to merged
             }
-            val mergedChats = (initLocal + remoteChats)
-                .distinctBy { it.chatId }
-                .filter { it.chatId !in _state.value.hiddenChannelIds }
+
+            var activeQuery = q
+            var (foundMedia, mergedChats) = executeQuery(q, initLocal)
+            if (foundMedia.isEmpty() && mergedChats.isEmpty() && fb != null) {
+                activeQuery = fb
+                val fbLocal = _state.value.channels.filter {
+                    it.chatId !in _state.value.hiddenChannelIds && it.title.contains(fb, ignoreCase = true)
+                }
+                val (fbMedia, fbChats) = executeQuery(fb, fbLocal)
+                foundMedia = fbMedia
+                mergedChats = fbChats
+            }
+
             _state.update {
                 it.copy(
+                    searchQuery = activeQuery,
                     searchResults = foundMedia,
                     searchChannels = mergedChats,
                     isSearching = false,
@@ -1370,29 +1384,30 @@ class AetherViewModel : ViewModel() {
 
     fun searchFromTmdb(detail: TmdbDetailResponse, isTv: Boolean) {
         val name = detail.title ?: detail.name ?: return
+        val cleanTitle = name.replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+        if (cleanTitle.isBlank()) return
         val year = (detail.releaseDate ?: detail.firstAirDate).orEmpty().take(4)
+        val primaryQuery = if (!isTv && year.length == 4) "$cleanTitle $year" else cleanTitle
+        val fallbackQuery = if (!isTv && year.length == 4) cleanTitle else null
         val cur = _state.value
-        val tpl = if (isTv) cur.showTemplate else cur.movieTemplate
-        val q = SearchTemplateFormatter.formatMovie(tpl, name, year)
         tmdbSearchReturnTarget = Triple(cur.activeTab, cur.overlay, cur.overlayBackStack)
-        _state.update { it.copy(overlay = OverlayScreen.None, overlayBackStack = emptyList(), activeTab = AppTab.SEARCH, searchQuery = q) }
-        runSearch(q)
+        _state.update { it.copy(overlay = OverlayScreen.None, overlayBackStack = emptyList(), activeTab = AppTab.SEARCH, searchQuery = primaryQuery) }
+        runSearch(primaryQuery, fallbackQuery)
     }
 
     // Settings mutations
     fun setHwDecode(v: Boolean) { app.prefs.hwDecode = v; _state.update { it.copy(hwDecode = v) } }
     fun setAutoPlayNext(v: Boolean) { app.prefs.autoPlayNext = v; _state.update { it.copy(autoPlayNext = v) } }
+    fun setSeamlessNext(v: Boolean) { app.prefs.seamlessNext = v; _state.update { it.copy(seamlessNext = v) } }
+    fun setShowSkipButtons(v: Boolean) { app.prefs.showSkipButtons = v; _state.update { it.copy(showSkipButtons = v) } }
     fun setRememberLoop(v: Boolean) { app.prefs.rememberLoop = v; _state.update { it.copy(rememberLoop = v) } }
-    fun setGestures(dtap: Boolean, bright: Boolean, vol: Boolean) {
-        app.prefs.doubleTapSeek = dtap; app.prefs.swipeBrightness = bright; app.prefs.swipeVolume = vol
-        _state.update { it.copy(doubleTapSeek = dtap, swipeBrightness = bright, swipeVolume = vol) }
+    fun setGestures(dtap: Boolean, bright: Boolean, vol: Boolean, holdSpeed: Boolean = app.prefs.holdForSpeed) {
+        app.prefs.doubleTapSeek = dtap; app.prefs.swipeBrightness = bright; app.prefs.swipeVolume = vol; app.prefs.holdForSpeed = holdSpeed
+        _state.update { it.copy(doubleTapSeek = dtap, swipeBrightness = bright, swipeVolume = vol, holdForSpeed = holdSpeed) }
     }
     fun setDoubleBackToExit(v: Boolean) { app.prefs.doubleBackToExit = v; _state.update { it.copy(doubleBackToExit = v) } }
 
     fun saveTmdbKey(k: String) { app.prefs.tmdbApiKey = k; _state.update { it.copy(tmdbApiKey = app.prefs.tmdbApiKey) }; loadDiscover(_state.value.discoverTab) }
-    fun saveMovieTemplate(t: String) { app.prefs.movieTemplate = t; _state.update { it.copy(movieTemplate = app.prefs.movieTemplate) } }
-    fun saveShowTemplate(t: String) { app.prefs.showTemplate = t; _state.update { it.copy(showTemplate = app.prefs.showTemplate) } }
-    fun saveEpisodeTemplate(t: String) { app.prefs.episodeTemplate = t; _state.update { it.copy(episodeTemplate = app.prefs.episodeTemplate) } }
 
     fun setMediaCardDesign(d: CardDesign) { app.prefs.mediaCardDesign = d; _state.update { it.copy(mediaCardDesign = d) } }
 
@@ -1484,9 +1499,6 @@ class AetherViewModel : ViewModel() {
                 showPostLoginBackupPrompt = false,
                 watchProgress = app.prefs.getWatchProgressList(),
                 tmdbApiKey = app.prefs.tmdbApiKey,
-                movieTemplate = app.prefs.movieTemplate,
-                showTemplate = app.prefs.showTemplate,
-                episodeTemplate = app.prefs.episodeTemplate,
                 mediaCardDesign = app.prefs.mediaCardDesign,
                 channelCardDesign = app.prefs.channelCardDesign,
                 showSeeAllCards = app.prefs.showSeeAllCards,
@@ -1500,10 +1512,13 @@ class AetherViewModel : ViewModel() {
                 hiddenFolderIds = app.prefs.getHiddenFolderIds(),
                 hwDecode = app.prefs.hwDecode,
                 autoPlayNext = app.prefs.autoPlayNext,
+                seamlessNext = app.prefs.seamlessNext,
+                showSkipButtons = app.prefs.showSkipButtons,
                 rememberLoop = app.prefs.rememberLoop,
                 doubleTapSeek = app.prefs.doubleTapSeek,
                 swipeBrightness = app.prefs.swipeBrightness,
                 swipeVolume = app.prefs.swipeVolume,
+                holdForSpeed = app.prefs.holdForSpeed,
                 doubleBackToExit = app.prefs.doubleBackToExit,
             libraryOrder = app.prefs.libraryOrder,
             tmdbChannelCovers = app.prefs.tmdbChannelCovers,
