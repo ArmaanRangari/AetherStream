@@ -24,8 +24,8 @@ android {
         applicationId = "com.aetherstream.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.0.2"
+        versionCode = 5
+        versionName = "1.0.3"
 
         val tgApiId = secretProp("TG_API_ID", "0").toIntOrNull() ?: 0
         val tgApiHash = secretProp("TG_API_HASH", "")

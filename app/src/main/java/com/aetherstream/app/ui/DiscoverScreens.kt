@@ -1492,31 +1492,6 @@ fun MediaDetailScreen(
                                 Text("Search Channels", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             }
 
-                            val hasTrailer = detail.trailerYoutubeKey != null
-                            Row(
-                                modifier = Modifier
-                                    .tvFocusRing(RoundedCornerShape(12.dp), 1.05f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (hasTrailer) Color(0xFF1F273B) else Color(0xFF161B29))
-                                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
-                                    .clickable(enabled = hasTrailer) { openTrailer() }
-                                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = if (hasTrailer) Color.White else Palette.Muted,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    if (hasTrailer) "Watch Trailer" else "No Trailer",
-                                    color = if (hasTrailer) Color.White else Palette.Muted,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
 
                             Row(
                                 modifier = Modifier
@@ -1739,24 +1714,6 @@ fun MediaDetailScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            Button(
-                onClick = { openTrailer() },
-                enabled = detail.trailerYoutubeKey != null,
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, disabledContainerColor = Color(0xFF28324A)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (detail.trailerYoutubeKey != null) "Watch Trailer" else "Trailer Unavailable",
-                    color = if (detail.trailerYoutubeKey != null) Color.Black else Palette.Muted,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
 
             Button(
                 onClick = onSearchChannels,

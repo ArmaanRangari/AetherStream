@@ -97,6 +97,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -178,7 +179,7 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
     private var durationSec by mutableDoubleStateOf(0.0)
     private var speed by mutableFloatStateOf(1f)
     private var aspectMode by mutableStateOf("Fit")
-    private var isLooping by mutableStateOf(false)
+    private var repeatMode by mutableIntStateOf(0) // 0 = Off, 1 = Repeat 1, 2 = Repeat All
     private var isLocked by mutableStateOf(false)
     private val isTv: Boolean by lazy { packageManager.hasSystemFeature("android.software.leanback") }
     private var showControls by mutableStateOf(true)
@@ -267,7 +268,7 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
         currentTitle = currentItem?.let { formatPlayerTitle(it) } ?: intent.getStringExtra("title").orEmpty()
         currentSubtitle = currentItem?.channelTitle.orEmpty()
         hydrateChannelQueueIfSingle()
-        isLooping = app.prefs.rememberLoop
+        repeatMode = if (app.prefs.rememberLoop) 1 else 0
         subTextSizeSp = app.prefs.subTextSizeSp
         subFontFamily = app.prefs.subFontFamily
         subBold = app.prefs.subBold
@@ -347,7 +348,7 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
             MPVLib.setOptionString("network-timeout", "20")
         }
         MPVLib.setOptionString("keep-open", "no")
-        MPVLib.setOptionString("loop-file", if (isLooping) "inf" else "no")
+        MPVLib.setOptionString("loop-file", if (repeatMode == 1) "inf" else "no")
         MPVLib.setOptionString("sub-auto", "fuzzy")
         MPVLib.setOptionString("sub-visibility", "no")
         MPVLib.setOptionString("sub-ass", "yes")
@@ -564,7 +565,7 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
     }
 
     private fun maybePrewarmAndQueueNext() {
-        if (suppressAutoNextUntilLoaded || isLooping || !app.prefs.autoPlayNext || !app.prefs.seamlessNext) return
+        if (suppressAutoNextUntilLoaded || repeatMode == 1 || !app.prefs.autoPlayNext || !app.prefs.seamlessNext) return
         val nextIdx = PlayerQueue.currentIndex + 1
         if (nextIdx >= PlayerQueue.items.size) return
         if (durationSec <= 20.0) return
@@ -697,7 +698,7 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
             val title = MPVLib.getPropertyString("track-list/$i/title").orEmpty()
             val codec = MPVLib.getPropertyString("track-list/$i/codec").orEmpty()
             val selected = MPVLib.getPropertyBoolean("track-list/$i/selected") == true
-            val label = listOf(title, lang.uppercase())
+            val label = listOf(title, formatLanguageName(lang))
                 .filter { it.isNotBlank() }
                 .joinToString(" \u2022 ")
                 .ifBlank { "Track $id" }
@@ -742,15 +743,74 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
         isPaused = next
     }
 
+    private fun formatLanguageName(raw: String): String {
+        val code = raw.trim().lowercase().substringBefore('-').substringBefore('_')
+        if (code.isBlank() || code == "und" || code == "unknown") return ""
+        val map = mapOf(
+            "en" to "English", "eng" to "English",
+            "hi" to "Hindi", "hin" to "Hindi",
+            "es" to "Spanish", "spa" to "Spanish",
+            "fr" to "French", "fre" to "French", "fra" to "French",
+            "de" to "German", "ger" to "German", "deu" to "German",
+            "ja" to "Japanese", "jpn" to "Japanese",
+            "ko" to "Korean", "kor" to "Korean",
+            "zh" to "Chinese", "chi" to "Chinese", "zho" to "Chinese",
+            "ta" to "Tamil", "tam" to "Tamil",
+            "te" to "Telugu", "tel" to "Telugu",
+            "ml" to "Malayalam", "mal" to "Malayalam",
+            "kn" to "Kannada", "kan" to "Kannada",
+            "bn" to "Bengali", "ben" to "Bengali",
+            "mr" to "Marathi", "mar" to "Marathi",
+            "gu" to "Gujarati", "guj" to "Gujarati",
+            "pa" to "Punjabi", "pan" to "Punjabi",
+            "ur" to "Urdu", "urd" to "Urdu",
+            "pt" to "Portuguese", "por" to "Portuguese",
+            "ru" to "Russian", "rus" to "Russian",
+            "it" to "Italian", "ita" to "Italian",
+            "ar" to "Arabic", "ara" to "Arabic",
+            "tr" to "Turkish", "tur" to "Turkish",
+            "id" to "Indonesian", "ind" to "Indonesian",
+            "th" to "Thai", "tha" to "Thai",
+            "vi" to "Vietnamese", "vie" to "Vietnamese",
+            "pl" to "Polish", "pol" to "Polish",
+            "nl" to "Dutch", "dut" to "Dutch", "nld" to "Dutch",
+            "sv" to "Swedish", "swe" to "Swedish",
+            "da" to "Danish", "dan" to "Danish",
+            "no" to "Norwegian", "nor" to "Norwegian",
+            "fi" to "Finnish", "fin" to "Finnish",
+            "cs" to "Czech", "cze" to "Czech", "ces" to "Czech",
+            "el" to "Greek", "gre" to "Greek", "ell" to "Greek",
+            "he" to "Hebrew", "heb" to "Hebrew",
+            "fa" to "Persian", "per" to "Persian", "fas" to "Persian",
+            "uk" to "Ukrainian", "ukr" to "Ukrainian",
+            "ro" to "Romanian", "rum" to "Romanian", "ron" to "Romanian",
+            "hu" to "Hungarian", "hun" to "Hungarian",
+            "ms" to "Malay", "may" to "Malay", "msa" to "Malay",
+            "tl" to "Tagalog", "tgl" to "Tagalog", "fil" to "Filipino",
+        )
+        map[code]?.let { return it }
+        val loc = java.util.Locale.forLanguageTag(code)
+        val name = loc.getDisplayLanguage(java.util.Locale.ENGLISH)
+        return if (name.isNotBlank() && !name.equals(code, ignoreCase = true)) {
+            name.replaceFirstChar { it.uppercase() }
+        } else {
+            raw.uppercase()
+        }
+    }
+
     private fun toggleLoop() {
         if (!mpvInitialized) return
-        val next = !isLooping
-        isLooping = next
-        MPVLib.setPropertyString("loop-file", if (next) "inf" else "no")
+        val next = (repeatMode + 1) % 3
+        repeatMode = next
+        MPVLib.setPropertyString("loop-file", if (next == 1) "inf" else "no")
         if (app.prefs.rememberLoop) {
-            app.prefs.rememberLoop = next
+            app.prefs.rememberLoop = next == 1
         }
-        hudHint = if (next) "Loop: On" else "Loop: Off"
+        hudHint = when (next) {
+            1 -> "Repeat: One"
+            2 -> "Repeat: All"
+            else -> "Repeat: Off"
+        }
     }
 
     private fun playPrev() {
@@ -961,11 +1021,27 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
                 MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                     val reachedEof = MPVLib.getPropertyBoolean("eof-reached") == true ||
                         (durationSec > 5.0 && positionSec >= durationSec - 3.0)
-                    if (!suppressAutoNextUntilLoaded && reachedEof && !isLooping && app.prefs.autoPlayNext &&
-                        appendedNextQueueIndex != PlayerQueue.currentIndex + 1 &&
-                        PlayerQueue.currentIndex + 1 < PlayerQueue.items.size
-                    ) {
-                        playNext()
+                    if (!suppressAutoNextUntilLoaded && reachedEof && repeatMode != 1) {
+                        if (repeatMode == 2) {
+                            if (PlayerQueue.currentIndex + 1 < PlayerQueue.items.size) {
+                                if (appendedNextQueueIndex != PlayerQueue.currentIndex + 1) {
+                                    playNext()
+                                }
+                            } else if (PlayerQueue.items.size > 1) {
+                                saveCurrentProgress()
+                                PlayerQueue.currentIndex = 0
+                                currentItem = PlayerQueue.items[0]
+                                prepareCurrentItem()
+                            } else {
+                                MPVLib.command("seek", "0", "absolute")
+                                MPVLib.setPropertyBoolean("pause", false)
+                            }
+                        } else if (app.prefs.autoPlayNext &&
+                            appendedNextQueueIndex != PlayerQueue.currentIndex + 1 &&
+                            PlayerQueue.currentIndex + 1 < PlayerQueue.items.size
+                        ) {
+                            playNext()
+                        }
                     }
                 }
             }
@@ -1810,9 +1886,13 @@ class PlayerActivity : ComponentActivity(), MPVLib.EventObserver {
                                     },
                                 )
                                 GlassPillChip(
-                                    icon = Icons.Rounded.Repeat,
-                                    label = null,
-                                    active = isLooping,
+                                    icon = if (repeatMode == 1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                    label = when (repeatMode) {
+                                        1 -> "1"
+                                        2 -> "All"
+                                        else -> null
+                                    },
+                                    active = repeatMode != 0,
                                     onClick = {
                                         toggleLoop()
                                         interactionTick++

@@ -2,6 +2,13 @@
 
 All notable changes to **AetherStream** will be documented in this file.
 
+## [v1.0.3] - 2027-01-02
+
+### Player & Discover
+- **Full Audio & Subtitle Language Names:** Displays accurate full language names (e.g., *English*, *Hindi*, *Spanish*, etc.) with ISO locale fallback instead of raw 2-letter codes in Audio and Subtitle Settings.
+- **3-State Player Loop Control:** Upgraded the player loop button to cycle cleanly through **Repeat One**, **Repeat All**, and **Off**.
+- **Cleaner TMDB Detail Page:** Removed the redundant *Watch Trailer* button from the Discover detail screen on mobile and TV.
+
 ## [v1.0.2] - 2026-12-31
 
 ### Player & Gestures
